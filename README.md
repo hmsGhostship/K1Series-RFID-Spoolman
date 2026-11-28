@@ -1,3 +1,15 @@
+# CFS-RFID (with Spoolman Integration)
+
+> **Note:** This repository is a fork/extended version of the original [DnG-Crafts/K2-RFID](https://github.com/DnG-Crafts/K2-RFID) project.  
+> All credit for the original Android, Arduino, and Windows RFID programming tools goes to **DnG-Crafts**.
+
+## What's New in This Version (Windows App)
+* **Spoolman Integration:** Connect your local or remote Spoolman instance directly via the settings menu.
+* **Add to Spoolman:** Create new vendors, filaments, and spools in Spoolman straight from the selected tag data (including color hex, material type, weight, and Creality material code).
+* **Load from Spoolman:** Browse existing spools in Spoolman and load their manufacturer, material, weight, and color directly into the writer to program your MIFARE Classic 1k tags.
+* **Portable Single-File Build:** Bundled into a standalone CFS-RFID.exe without external DLL clutter.
+
+---
 # CFS-RFID
 K2/K1/HI/CFS RFID Programming.<br>
 
