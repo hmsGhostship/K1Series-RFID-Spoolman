@@ -412,21 +412,42 @@ namespace CFS_RFID
                                     printerModel.SelectedIndex = printerModel.FindStringExact(printerType);
                                     Application.DoEvents();
                                 }
+                                MaterialColor = tagData.Substring(18, 6);
+                                string length = tagData.Substring(24, 4);
+                                btnColor.BackColor = ColorTranslator.FromHtml("#" + MaterialColor);
+                                int wIdx = materialWeight.FindStringExact(GetMaterialWeight(length));
+                                if (wIdx != -1) { materialWeight.SelectedIndex = wIdx; MaterialWeight = materialWeight.SelectedItem.ToString(); }
+
                                 string[] materialInfo = GetMaterialName(materialId);
+                                if (materialInfo == null)
+                                {
+                                    foreach (string pt in GetPrinterTypes())
+                                    {
+                                        LoadMaterials(pt);
+                                        materialInfo = GetMaterialName(materialId);
+                                        if (materialInfo != null)
+                                        {
+                                            int pIdx = printerModel.FindStringExact(pt);
+                                            if (pIdx != -1) { printerModel.SelectedIndex = pIdx; Application.DoEvents(); }
+                                            break;
+                                        }
+                                    }
+                                    if (materialInfo == null && printerModel.SelectedItem != null)
+                                        LoadMaterials(printerModel.SelectedItem.ToString());
+                                }
                                 if (materialInfo != null && materialInfo.Length >= 2)
                                 {
-                                    MaterialColor = tagData.Substring(18, 6);
-                                    string length = tagData.Substring(24, 4);
-                                    btnColor.BackColor = ColorTranslator.FromHtml("#" + MaterialColor);
                                     MaterialName = materialInfo[0];
-                                    vendorName.SelectedIndex = vendorName.FindStringExact(materialInfo[1]);
-                                    materialName.SelectedIndex = materialName.FindStringExact(MaterialName);
-                                    materialWeight.SelectedIndex = materialWeight.FindStringExact(GetMaterialWeight(length));
+                                    MaterialID = materialId;
+                                    int vIdx = vendorName.FindStringExact(materialInfo[1]);
+                                    if (vIdx != -1) { vendorName.SelectedIndex = vIdx; Application.DoEvents(); }
+                                    int mIdx = materialName.FindStringExact(MaterialName);
+                                    if (mIdx != -1) { materialName.SelectedIndex = mIdx; Application.DoEvents(); }
                                     Toast.Show(this, "Data read from tag", Toast.LENGTH_SHORT);
                                 }
                                 else
                                 {
-                                    Toast.Show(this, "Unknown or empty tag", Toast.LENGTH_SHORT);
+                                    Toast.Show(this, "Color & weight loaded (ID " + materialId + " not in DB)", Toast.LENGTH_LONG);
                                 }
                             }
                             catch
