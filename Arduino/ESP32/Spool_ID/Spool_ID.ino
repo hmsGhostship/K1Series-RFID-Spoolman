@@ -7,6 +7,7 @@
 #include <Update.h>
 #include <LittleFS.h>
 #include "src/includes.h"
+#include <MFRC522.h>
 
 #define SS_PIN 5
 #define RST_PIN 21
@@ -36,31 +37,64 @@ bool encrypted = false;
 
 void setup()
 {
+  Serial.begin(115200);
+  Serial.println("ESP32 setup started");
+  pinMode(SPK_PIN, OUTPUT);
   LittleFS.begin(true);
   loadConfig();
   SPI.begin();
   mfrc522.PCD_Init();
   key = {255, 255, 255, 255, 255, 255};
-  pinMode(SPK_PIN, OUTPUT);
   if (AP_SSID == "" || AP_PASS == "")
   {
     AP_SSID = "K2_RFID";
     AP_PASS = "password";
   }
+  WiFi.mode(WIFI_AP_STA);
   WiFi.softAPConfig(Server_IP, Server_IP, Subnet_Mask);
-  WiFi.softAP(AP_SSID.c_str(), AP_PASS.c_str());
-  WiFi.softAPConfig(Server_IP, Server_IP, Subnet_Mask);
+  bool apStarted = WiFi.softAP(AP_SSID.c_str(), AP_PASS.c_str());
+
+  Serial.printf("AP gestartet: %s\n", apStarted ? "ja" : "nein");
+  Serial.printf("AP-Name: %s\n", AP_SSID.c_str());
+  Serial.print("AP-IP: ");
+  Serial.println(WiFi.softAPIP());
+
 
   if (WIFI_SSID != "" && WIFI_PASS != "")
   {
+    Serial.printf("Verbinde mit WLAN: %s\n", WIFI_SSID.c_str());
+
     WiFi.setAutoReconnect(true);
     WiFi.hostname(WIFI_HOSTNAME);
     WiFi.begin(WIFI_SSID.c_str(), WIFI_PASS.c_str());
-    if (WiFi.waitForConnectResult() == WL_CONNECTED)
+
+    unsigned long startAttempt = millis();
+    while (WiFi.status() != WL_CONNECTED &&
+           millis() - startAttempt < 20000)
     {
-      IPAddress LAN_IP = WiFi.localIP();
+      delay(500);
+      Serial.printf("Warte auf WLAN... Status: %d\n", WiFi.status());
+    }
+
+    if (WiFi.status() == WL_CONNECTED)
+    {
+      Serial.println("WLAN verbunden");
+      Serial.print("ESP32-Heimnetz-IP: ");
+      Serial.println(WiFi.localIP());
+      Serial.print("WLAN-Signal (RSSI): ");
+      Serial.println(WiFi.RSSI());
+    }
+    else
+    {
+      Serial.println("WLAN-Verbindung fehlgeschlagen");
+      Serial.printf("Letzter WLAN-Status: %d\n", WiFi.status());
     }
   }
+  else
+  {
+    Serial.println("Heim-WLAN nicht konfiguriert (SSID oder Passwort leer)");
+  }
+
   if (WIFI_HOSTNAME != "")
   {
     String mdnsHost = WIFI_HOSTNAME;
@@ -73,6 +107,7 @@ void setup()
   webServer.on("/", HTTP_GET, handleIndex);
   webServer.on("/material_database.json", HTTP_GET, handleDb);
   webServer.on("/spoolman", HTTP_GET, handleSpoolman);
+  webServer.on("/spoolman/add", HTTP_POST, handleSpoolmanAdd);
   webServer.on("/config", HTTP_POST, handleConfigP);
   webServer.on("/spooldata", HTTP_POST, handleSpoolData);
   webServer.on("/update.html", HTTP_POST, []() {
@@ -108,31 +143,88 @@ void loop()
   MFRC522::PICC_Type piccType = mfrc522.PICC_GetType(mfrc522.uid.sak);
   if (piccType != MFRC522::PICC_TYPE_MIFARE_MINI && piccType != MFRC522::PICC_TYPE_MIFARE_1K && piccType != MFRC522::PICC_TYPE_MIFARE_4K)
   {
-    tone(SPK_PIN, 400, 400);
+    Serial.println("Unsupported card type");
+    //tone(SPK_PIN, 400, 400);
     delay(2000);
     return;
   }
 
   createKey();
 
-  MFRC522::StatusCode status;
-  status = (MFRC522::StatusCode)mfrc522.PCD_Authenticate(MFRC522::PICC_CMD_MF_AUTH_KEY_A, 7, &key, &(mfrc522.uid));
+    MFRC522::StatusCode status;
+
+  Serial.print("UID:");
+  for (byte i = 0; i < mfrc522.uid.size; i++)
+  {
+    if (mfrc522.uid.uidByte[i] < 0x10)
+      Serial.print("0");
+    Serial.print(mfrc522.uid.uidByte[i], HEX);
+    Serial.print(" ");
+  }
+  Serial.println();
+
+  Serial.print("SAK: 0x");
+  Serial.println(mfrc522.uid.sak, HEX);
+
+  status = mfrc522.PCD_Authenticate(
+      MFRC522::PICC_CMD_MF_AUTH_KEY_A,
+      7,
+      &key,
+      &(mfrc522.uid));
+
   if (status != MFRC522::STATUS_OK)
   {
-    if (!mfrc522.PICC_IsNewCardPresent())
-      return;
-    if (!mfrc522.PICC_ReadCardSerial())
-      return;
-    status = (MFRC522::StatusCode)mfrc522.PCD_Authenticate(MFRC522::PICC_CMD_MF_AUTH_KEY_A, 7, &ekey, &(mfrc522.uid));
+    Serial.println("Default key failed");
+
+      if (status != MFRC522::STATUS_OK)
+  {
+    Serial.println("Default key failed");
+
+    mfrc522.PCD_StopCrypto1();  // vor dem Versuch mit dem abgeleiteten Key
+
+    status = mfrc522.PCD_Authenticate(
+        MFRC522::PICC_CMD_MF_AUTH_KEY_A,
+        7,
+        &ekey,
+        &(mfrc522.uid));
+
     if (status != MFRC522::STATUS_OK)
     {
-      tone(SPK_PIN, 400, 150);
+      Serial.println("Both keys failed");
+      mfrc522.PCD_StopCrypto1();
+      mfrc522.PICC_HaltA();
+      return;
+    }
+
+    encrypted = true;
+  }
+
+    status = mfrc522.PCD_Authenticate(
+        MFRC522::PICC_CMD_MF_AUTH_KEY_A,
+        7,
+        &ekey,
+        &(mfrc522.uid));
+
+    if (status != MFRC522::STATUS_OK)
+    {
+      Serial.println("Both keys failed");
+      //tone(SPK_PIN, 400, 150);
       delay(300);
-      tone(SPK_PIN, 400, 150);
+      //tone(SPK_PIN, 400, 150);
       delay(2000);
       return;
     }
+
     encrypted = true;
+  }
+  else
+  {
+    Serial.println("Default key OK");
+  }
+
+  if (encrypted)
+  {
+    Serial.println("Derived key OK");
   }
 
   byte blockData[17];
@@ -170,7 +262,8 @@ void loop()
 
   mfrc522.PICC_HaltA();
   mfrc522.PCD_StopCrypto1();
-  tone(SPK_PIN, 1000, 200);
+  Serial.println("Card processed successfully");
+  //tone(SPK_PIN, 1000, 200);
   delay(2000);
 }
 
@@ -290,6 +383,108 @@ void handleSpoolman()
   }
   http.end();
 }
+
+int findJsonIdByName(const String &json, const String &targetName, int reqVendorId = -1) {
+  String lJson = json; lJson.toLowerCase();
+  String needle = "\"name\":\"" + targetName + "\""; needle.toLowerCase();
+  int pos = 0;
+  while (true) {
+    int nPos = lJson.indexOf(needle, pos);
+    if (nPos == -1) {
+      needle = "\"name\": \"" + targetName + "\""; needle.toLowerCase();
+      nPos = lJson.indexOf(needle, pos);
+      if (nPos == -1) return -1;
+    }
+    int objStart = json.lastIndexOf('{', nPos);
+    int idKey = json.indexOf("\"id\":", objStart);
+    if (objStart != -1 && idKey != -1 && idKey < nPos + 200) {
+      int p = idKey + 5;
+      while (p < (int)json.length() && (json[p] == ' ' || json[p] == ':')) p++;
+      int e = p;
+      while (e < (int)json.length() && isDigit(json[e])) e++;
+      int foundId = json.substring(p, e).toInt();
+      if (reqVendorId == -1) return foundId;
+      String slice = json.substring(objStart, min((int)json.length(), nPos + 350));
+      if (slice.indexOf("\"vendor\":{\"id\":" + String(reqVendorId) + ",") != -1 ||
+          slice.indexOf("\"vendor\": {\"id\": " + String(reqVendorId) + ",") != -1) return foundId;
+    }
+    pos = nPos + needle.length();
+  }
+}
+
+int extractFirstId(const String &json) {
+  int idKey = json.indexOf("\"id\":");
+  if (idKey == -1) return -1;
+  int p = idKey + 5;
+  while (p < (int)json.length() && (json[p] == ' ' || json[p] == ':')) p++;
+  int e = p;
+  while (e < (int)json.length() && isDigit(json[e])) e++;
+  return json.substring(p, e).toInt();
+}
+
+void handleSpoolmanAdd() {
+  if (SPOOLMAN_HOST == "") { webServer.send(400, "text/plain", "Spoolman host not configured"); return; }
+  String baseUrl = SPOOLMAN_HOST; baseUrl.trim();
+  if (!baseUrl.startsWith("http://") && !baseUrl.startsWith("https://")) baseUrl = "http://" + baseUrl;
+  int se = baseUrl.indexOf("://") + 3;
+  if (baseUrl.indexOf(":", se) == -1 && baseUrl.indexOf("/", se) == -1) baseUrl += ":7912";
+  while (baseUrl.endsWith("/")) baseUrl.remove(baseUrl.length() - 1);
+  baseUrl += "/api/v1";
+
+  String vendor = webServer.arg("vendor"); vendor.trim(); if (vendor == "") vendor = "Generic";
+  String fName = webServer.arg("filamentName"); fName.trim(); if (fName == "") fName = "PLA";
+  String matId = webServer.arg("materialId");
+  String hex = webServer.arg("colorHex"); hex.replace("#", "");
+  String cName = webServer.arg("colorName"); cName.trim(); if (cName == "") cName = hex;
+  int weight = webServer.arg("weight").toInt(); if (weight <= 0) weight = 1000;
+  String mat = webServer.arg("material"); if (mat == "") mat = "PLA";
+  float dia = webServer.arg("diameter").toFloat(); if (dia <= 0) dia = 1.75;
+  int nTemp = webServer.arg("nozzleTemp").toInt();
+  int bTemp = webServer.arg("bedTemp").toInt();
+  float dens = webServer.arg("density").toFloat();
+  String fullFName = fName + " (" + cName + ")";
+
+  HTTPClient http; http.setTimeout(5000);
+  int vendorId = -1;
+  if (http.begin(baseUrl + "/vendor")) {
+    if (http.GET() == 200) vendorId = findJsonIdByName(http.getString(), vendor);
+    http.end();
+  }
+  if (vendorId == -1 && http.begin(baseUrl + "/vendor")) {
+    http.addHeader("Content-Type", "application/json");
+    if (http.POST("{\"name\":\"" + vendor + "\",\"comment\":\"Created by: K2 RFID\"}") > 0) vendorId = extractFirstId(http.getString());
+    http.end();
+  }
+  if (vendorId == -1) { webServer.send(500, "text/plain", "Vendor error"); return; }
+
+  int filamentId = -1;
+  if (http.begin(baseUrl + "/filament")) {
+    if (http.GET() == 200) filamentId = findJsonIdByName(http.getString(), fullFName, vendorId);
+    http.end();
+  }
+  if (filamentId == -1 && http.begin(baseUrl + "/filament")) {
+    http.addHeader("Content-Type", "application/json");
+    String fBody = "{\"name\":\"" + fullFName + "\",\"vendor_id\":" + String(vendorId) + ",\"material\":\"" + mat + "\",\"diameter\":" + String(dia, 2) + ",\"color_hex\":\"" + hex + "\"";
+    if (nTemp > 0) fBody += ",\"settings_extruder_temp\":" + String(nTemp);
+    if (bTemp > 0) fBody += ",\"settings_bed_temp\":" + String(bTemp);
+    if (dens > 0) fBody += ",\"density\":" + String(dens, 2);
+    fBody += ",\"comment\":\"Created by: K2 RFID | Creality DB ID: " + matId + "\"}";
+    int c = http.POST(fBody);
+    if (c == 200 || c == 201) filamentId = extractFirstId(http.getString());
+    http.end();
+  }
+  if (filamentId == -1) { webServer.send(500, "text/plain", "Filament error"); return; }
+
+  if (http.begin(baseUrl + "/spool")) {
+    http.addHeader("Content-Type", "application/json");
+    String sBody = "{\"filament_id\":" + String(filamentId) + ",\"initial_weight\":" + String(weight) + ",\"remaining_weight\":" + String(weight) + ",\"comment\":\"RFID tagged for K2 (Creality DB ID: " + matId + ")\"}";
+    int c = http.POST(sBody);
+    http.end();
+    if (c == 200 || c == 201) { webServer.send(200, "text/plain", "Spool created: " + fullFName); return; }
+  }
+  webServer.send(502, "text/plain", "Failed to create spool");
+}
+
 
 void handleDb()
 {

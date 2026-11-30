@@ -138,6 +138,13 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
       background-blend-mode: overlay;
     }
 
+    .btn-sm { background-color: #2E7D32; padding: 12px 20px; font-size: 15px; }
+    .btn-sm:hover { background-color: #388E3C; }
+    .sm-list { width: 92%; max-width: 460px; max-height: 55vh; overflow-y: auto; background: #fff; border: 1px solid #888; margin: 10px auto; text-align: left; }
+    .sm-item { display: flex; align-items: center; padding: 10px; border-bottom: 1px solid #ddd; cursor: pointer; font-size: 14px; font-weight: normal; }
+    .sm-item:hover { background-color: #e3f2fd; }
+    .sm-swatch { width: 20px; height: 20px; min-width: 20px; border: 1px solid #000; margin-right: 10px; border-radius: 3px; }
+
     progress {
       border-radius: 6px;
       width: 200px;
@@ -196,6 +203,20 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
     var dbVersion;
     var jsonDb;
     var paramStr;
+    var smSpools = [];
+    function initConfig() {
+      var xhr = new XMLHttpRequest();
+      xhr.onreadystatechange = function () {
+        if (this.readyState == 4 && this.status == 200 && this.responseText.includes("|-|")) {
+          var configData = this.responseText.split("|-|");
+          var smHost = configData.length > 4 ? configData[4].trim() : "";
+          document.getElementById("spoolman_host").value = smHost;
+          document.getElementById("smRow").style.display = smHost.length > 0 ? "block" : "none";
+        }
+      };
+      xhr.open("GET", "/config", true);
+      xhr.send();
+    }
     const compress = byteArray => {
       const cs = new CompressionStream('gzip');
       const writer = cs.writable.getWriter();
@@ -279,6 +300,7 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
               document.getElementById("wifi_ssid").value = configData[1];
               document.getElementById("wifi_host").value = configData[2];
               document.getElementById("printer_host").value = configData[3];
+              document.getElementById("spoolman_host").value = configData.length > 4 ? configData[4] : "";
             } else {
               document.getElementById("ap_ssid").value = "K2_RFID";
               document.getElementById("wifi_ssid").value = "";
@@ -293,7 +315,7 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
       xhr.send();
     }
     function saveConf() {
-      var postdata = "ap_ssid=" + document.getElementById("ap_ssid").value + "&ap_pass=" + document.getElementById("ap_pass").value + "&wifi_ssid=" + document.getElementById("wifi_ssid").value + "&wifi_pass=" + document.getElementById("wifi_pass").value + "&wifi_host=" + document.getElementById("wifi_host").value + "&printer_host=" + document.getElementById("printer_host").value + "&submit";
+      var postdata = "ap_ssid=" + encodeURIComponent(document.getElementById("ap_ssid").value) + "&ap_pass=" + encodeURIComponent(document.getElementById("ap_pass").value) + "&wifi_ssid=" + encodeURIComponent(document.getElementById("wifi_ssid").value) + "&wifi_pass=" + encodeURIComponent(document.getElementById("wifi_pass").value) + "&wifi_host=" + encodeURIComponent(document.getElementById("wifi_host").value) + "&printer_host=" + encodeURIComponent(document.getElementById("printer_host").value) + "&spoolman_host=" + encodeURIComponent(document.getElementById("spoolman_host").value) + "&submit";
       var xhr = new XMLHttpRequest();
       xhr.onreadystatechange = function () {
         if (this.readyState == 4) {
@@ -309,6 +331,136 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
       xhr.open("POST", "/config", true);
       xhr.setRequestHeader("Content-type", "application/x-www-form-urlencoded");
       xhr.send(postdata);
+    }
+    function findNearestColor(hex) {
+      hex = hex.replace(/^#/, "");
+      const r = parseInt(hex.substr(0, 2), 16) || 0, g = parseInt(hex.substr(2, 2), 16) || 0, b = parseInt(hex.substr(4, 2), 16) || 0;
+      const colors = [["Black",0,0,0],["White",255,255,255],["Gray",128,128,128],["Red",255,0,0],["Yellow",255,255,0],["Orange",255,165,0],["Green",0,128,0],["Cyan",0,255,255],["Blue",0,0,255],["Purple",128,0,128],["Pink",255,192,203],["Brown",139,69,19]];
+      let best = "Custom", bestDist = 1e9;
+      for (const c of colors) { const d = (r-c[1])**2 + (g-c[2])**2 + (b-c[3])**2; if (d < bestDist) { bestDist = d; best = c[0]; } }
+      return best;
+    }
+    function openAddSpoolman() {
+      const typeSel = document.getElementById("materialType");
+      const hex = document.getElementById("materialColor").value.toUpperCase();
+      const wMap = {"1 KG":1000, "750 G":750, "600 G":600, "500 G":500, "250 G":250};
+      document.getElementById("smAddVendor").innerText = document.getElementById("materialBrand").value;
+      document.getElementById("smAddType").innerText = typeSel.options[typeSel.selectedIndex] ? typeSel.options[typeSel.selectedIndex].text : "";
+      document.getElementById("smAddHex").innerText = hex;
+      document.getElementById("smAddSwatch").style.backgroundColor = hex;
+      document.getElementById("smAddWeight").innerText = (wMap[document.getElementById("materialWeight").value] || 1000) + "g";
+      document.getElementById("smColorName").value = "";
+      document.getElementById("smColorName").placeholder = findNearestColor(hex);
+      document.getElementById("smAddStatus").innerText = "";
+      document.getElementById("smAddDialog").showModal();
+    }
+    function submitAddSpoolman() {
+      const matId = document.getElementById("materialType").value;
+      const brand = document.getElementById("materialBrand").value;
+      const typeSel = document.getElementById("materialType");
+      const typeName = typeSel.options[typeSel.selectedIndex] ? typeSel.options[typeSel.selectedIndex].text : "PLA";
+      const hex = document.getElementById("materialColor").value.replace("#", "").toUpperCase();
+      const wMap = {"1 KG":1000, "750 G":750, "600 G":600, "500 G":500, "250 G":250};
+      const grams = wMap[document.getElementById("materialWeight").value] || 1000;
+      const colorName = document.getElementById("smColorName").value.trim() || document.getElementById("smColorName").placeholder || hex;
+      let mat = "PLA", dia = 1.75, nTemp = 0, bTemp = 0, dens = 0;
+      if (jsonDb) {
+        try {
+          const item = JSON.parse(jsonDb).result.list.find(x => x && x.base && x.base.id == matId);
+          if (item && item.base) { mat = item.base.meterialType || "PLA"; dia = parseFloat(item.base.diameter) || 1.75; }
+          if (item && item.kvParam) { nTemp = parseInt(item.kvParam.nozzle_temperature) || 0; bTemp = parseInt(item.kvParam.hot_plate_temp) || 0; dens = parseFloat(item.kvParam.filament_density) || 0; }
+        } catch (e) {}
+      }
+      const postdata = "vendor=" + encodeURIComponent(brand) + "&filamentName=" + encodeURIComponent(typeName) + "&materialId=" + encodeURIComponent(matId)
+        + "&colorHex=" + encodeURIComponent(hex) + "&colorName=" + encodeURIComponent(colorName) + "&weight=" + grams
+        + "&material=" + encodeURIComponent(mat) + "&diameter=" + dia + "&nozzleTemp=" + nTemp + "&bedTemp=" + bTemp + "&density=" + dens;
+      document.getElementById("btnSmAddSubmit").disabled = true;
+      document.getElementById("smAddStatus").innerText = "Adding spool...";
+      var xhr = new XMLHttpRequest();
+      xhr.onreadystatechange = function () {
+        if (this.readyState == 4) {
+          document.getElementById("btnSmAddSubmit").disabled = false;
+          if (this.status == 200) {
+            document.getElementById("smAddDialog").close();
+            document.getElementById("message").innerHTML = "<label class=\"msg\">" + this.responseText + "</label>";
+            setTimeout(function () { document.getElementById("message").innerHTML = "<label class=\"msg\">&nbsp;</label>"; }, 5000);
+          } else { document.getElementById("smAddStatus").innerHTML = "<span class=\"errormsg\">" + this.responseText + "</span>"; }
+        }
+      };
+      xhr.open("POST", "/spoolman/add", true);
+      xhr.setRequestHeader("Content-type", "application/x-www-form-urlencoded");
+      xhr.send(postdata);
+    }
+    function openSpoolman() {
+      document.getElementById("smSearch").value = "";
+      document.getElementById("smList").innerHTML = "<div class=\"sm-item\">Loading Spoolman spools...</div>";
+      document.getElementById("smStatus").innerText = "";
+      document.getElementById("smDialog").showModal();
+      var xhr = new XMLHttpRequest();
+      xhr.onreadystatechange = function () {
+        if (this.readyState == 4) {
+          if (this.status == 200) {
+            try {
+              const arr = JSON.parse(this.responseText);
+              smSpools = [];
+              for (const sp of arr) {
+                if (sp.archived === true) continue;
+                const fil = sp.filament || {};
+                const com = (sp.comment || "") + " " + (fil.comment || "");
+                const m = com.match(/(?:Creality\s*DB\s*ID|id)\s*[:=#]\s*(\d{5})/i);
+                let hex = ((fil.color_hex || "FFFFFF") + "").trim().replace(/^#/, "").toUpperCase();
+                if (hex.length !== 6) hex = "FFFFFF";
+                smSpools.push({ id: sp.id || 0, vendor: (fil.vendor && fil.vendor.name) ? fil.vendor.name : "Generic", material: fil.material || "PLA", filamentName: fil.name || "PLA", colorHex: hex, initialWeight: sp.initial_weight || 1000, remainingWeight: sp.remaining_weight || 1000, crealityDbId: m ? m[1] : "" });
+              }
+              smSpools.sort((a, b) => a.id - b.id);
+              filterSpoolman();
+              document.getElementById("smStatus").innerText = smSpools.length + " spool(s) loaded.";
+            } catch (e) { document.getElementById("smList").innerHTML = "<div class=\"sm-item\">Error parsing response</div>"; }
+          } else { document.getElementById("smList").innerHTML = "<div class=\"sm-item\">HTTP Error " + this.status + "</div>"; }
+        }
+      };
+      xhr.open("GET", "/spoolman", true);
+      xhr.send();
+    }
+    function filterSpoolman() {
+      const q = document.getElementById("smSearch").value.trim().toLowerCase();
+      const listEl = document.getElementById("smList"); listEl.innerHTML = "";
+      for (let idx = 0; idx < smSpools.length; idx++) {
+        const it = smSpools[idx];
+        const label = "#" + it.id + " " + it.vendor + " - " + it.filamentName + " (" + it.material + ") #" + it.colorHex + " (" + Math.round(it.remainingWeight) + "g)" + (it.crealityDbId ? " [ID:" + it.crealityDbId + "]" : "");
+        if (!q || label.toLowerCase().includes(q)) {
+          const row = document.createElement("div"); row.className = "sm-item"; row.onclick = function () { applySpoolman(idx); };
+          const sw = document.createElement("div"); sw.className = "sm-swatch"; sw.style.backgroundColor = "#" + it.colorHex;
+          const txt = document.createElement("div"); txt.innerText = label;
+          row.appendChild(sw); row.appendChild(txt); listEl.appendChild(row);
+        }
+      }
+      if (listEl.innerHTML === "") listEl.innerHTML = "<div class=\"sm-item\">No matching spools</div>";
+    }
+    function applySpoolman(idx) {
+      const sp = smSpools[idx]; if (!sp) return;
+      const brandSel = document.getElementById("materialBrand"); let matched = false;
+      if (jsonDb) {
+        const list = JSON.parse(jsonDb).result.list || [];
+        if (sp.crealityDbId) {
+          for (const item of list) { if (item && item.base && item.base.id === sp.crealityDbId) { brandSel.value = item.base.brand; change_types(); document.getElementById("materialType").value = item.base.id; matched = true; break; } }
+        }
+      }
+      if (!matched) {
+        let targetBrand = "Generic";
+        for (let i = 0; i < brandSel.options.length; i++) { if (brandSel.options[i].value.toLowerCase() === sp.vendor.toLowerCase()) { targetBrand = brandSel.options[i].value; break; } }
+        brandSel.value = targetBrand; change_types();
+        const typeSel = document.getElementById("materialType"); let typeMatched = false;
+        const cands = [sp.filamentName.toLowerCase(), sp.material.toLowerCase()];
+        for (const c of cands) { for (let i = 0; i < typeSel.options.length; i++) { if (typeSel.options[i].text.toLowerCase() === c) { typeSel.selectedIndex = i; typeMatched = true; break; } } if (typeMatched) break; }
+        if (!typeMatched) { for (const c of cands) { for (let i = 0; i < typeSel.options.length; i++) { if (typeSel.options[i].text.toLowerCase().includes(c)) { typeSel.selectedIndex = i; typeMatched = true; break; } } if (typeMatched) break; } }
+      }
+      document.getElementById("materialColor").value = "#" + sp.colorHex;
+      const w = sp.initialWeight > 0 ? sp.initialWeight : sp.remainingWeight;
+      document.getElementById("materialWeight").value = w >= 900 ? "1 KG" : (w >= 650 ? "750 G" : (w >= 400 ? "500 G" : "250 G"));
+      document.getElementById("smDialog").close();
+      document.getElementById("message").innerHTML = "<label class=\"msg\">Loaded #" + sp.id + ": " + sp.vendor + " " + sp.filamentName + "</label>";
+      setTimeout(function () { document.getElementById("message").innerHTML = "<label class=\"msg\">&nbsp;</label>"; }, 5000);
     }
     function loadVendors() {
       try {
@@ -551,6 +703,7 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
     }
     window.addEventListener("DOMContentLoaded", function () {
       loadDb();
+      initConfig();
     });
   </script>
 </head>
@@ -653,8 +806,48 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
       <input type="submit" class="btn" value="Reset"
         onClick="clearCache()">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<input type="submit" class="btn" value="Apply"
         onClick="sendData()">
+      <div id="smRow" style="display:none; margin-top:4px;">
+        <input type="button" class="btn" style="background-color:#C62828; padding:12px 20px; font-size:15px;" value="Add to Spoolman" onClick="openAddSpoolman()">
+        <input type="button" class="btn btn-sm" value="Load from Spoolman" onClick="openSpoolman()">
+      </div>
     </div>
   </center>
+    <dialog id="smAddDialog">
+    <center>
+      <div class="main">
+        <table style="width:92%; max-width:400px;">
+          <tr>
+            <td><br><label style="display:block; text-align:left;">Add to Spoolman</label></td>
+            <td><br><label style="display:block; text-align:right;"><svg xmlns="http://w3.org" height="32px" viewBox="0 0 24 24" width="32px" onClick="document.getElementById('smAddDialog').close();"><path d="M0 0h24v24H0z" fill="none" /><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" /></svg></label></td>
+          </tr>
+          <tr><td><b>Vendor:</b></td><td id="smAddVendor"></td></tr>
+          <tr><td><b>Type:</b></td><td id="smAddType"></td></tr>
+          <tr><td><b>Color:</b></td><td><span id="smAddHex"></span><span id="smAddSwatch" class="sm-swatch" style="display:inline-block; vertical-align:middle; margin-left:8px;"></span></td></tr>
+          <tr><td><b>Weight:</b></td><td id="smAddWeight"></td></tr>
+          <tr><td colspan="2"><br><b>Enter Color Name:</b><br><input type="text" id="smColorName" style="width:92%; margin-top:6px;"></td></tr>
+        </table>
+        <br><div id="smAddStatus" class="msg"></div><br>
+        <input type="button" class="btn" value="Cancel" onClick="document.getElementById('smAddDialog').close();">
+        <input type="button" id="btnSmAddSubmit" class="btn" style="background-color:#2E7D32;" value="Submit" onClick="submitAddSpoolman();">
+      </div>
+    </center>
+  </dialog>
+  <dialog id="smDialog">
+    <center>
+      <div class="main">
+        <table style="width:92%; max-width:460px;">
+          <tr>
+            <td><br><label style="display:block; text-align:left;">Load from Spoolman</label></td>
+            <td><br><label style="display:block; text-align:right;"><svg xmlns="http://w3.org" height="32px" viewBox="0 0 24 24" width="32px" onClick="document.getElementById('smDialog').close();"><path d="M0 0h24v24H0z" fill="none" /><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" /></svg></label></td>
+          </tr>
+        </table>
+        <input type="text" id="smSearch" placeholder="Search spool..." oninput="filterSpoolman()" style="width:88%; max-width:440px;">
+        <div id="smList" class="sm-list"></div>
+        <div id="smStatus" class="msg"></div>
+      </div>
+    </center>
+  </dialog>
+
   <dialog id="cDialog">
     <center>
       <div class="main">
@@ -738,6 +931,8 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
               <input size="10" maxlength="64" type="text" id="printer_host" value="" autocomplete="off">
             </td>
           </tr>
+            <tr><th colspan="2"><center>Spoolman</center></th></tr>
+          <tr><td>SPOOLMAN HOST/IP:</td><td><input size="10" maxlength="64" type="text" id="spoolman_host" placeholder="192.168.1.50:7912" value="" autocomplete="off"></td></tr>
         </table>
         <br>
         <input id="savecfg" type="submit" class="btn" onClick="saveConf();">

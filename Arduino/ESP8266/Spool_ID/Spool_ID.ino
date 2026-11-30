@@ -2,6 +2,7 @@
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266mDNS.h>
+#include <ESP8266HTTPClient.h>
 #include <LittleFS.h>
 #include "src/includes.h"
 
@@ -27,6 +28,7 @@ String WIFI_SSID = "";
 String WIFI_PASS = "";
 String WIFI_HOSTNAME = "k2.local";
 String PRINTER_HOSTNAME = "";
+String SPOOLMAN_HOST = "";
 bool encrypted = false;
 
 void setup()
@@ -68,6 +70,8 @@ void setup()
   webServer.on("/index.html", HTTP_GET, handleIndex);
   webServer.on("/", HTTP_GET, handleIndex);
   webServer.on("/material_database.json", HTTP_GET, handleDb);
+  webServer.on("/spoolman", HTTP_GET, handleSpoolman);
+  webServer.on("/spoolman/add", HTTP_POST, handleSpoolmanAdd);
   webServer.on("/config", HTTP_POST, handleConfigP);
   webServer.on("/spooldata", HTTP_POST, handleSpoolData);
   webServer.on("/update.html", HTTP_POST, []() {
@@ -199,7 +203,7 @@ void handle404()
 
 void handleConfig()
 {
-  String htmStr = AP_SSID + "|-|" + WIFI_SSID + "|-|" + WIFI_HOSTNAME + "|-|" + PRINTER_HOSTNAME;
+  String htmStr = AP_SSID + "|-|" + WIFI_SSID + "|-|" + WIFI_HOSTNAME + "|-|" + PRINTER_HOSTNAME + "|-|" + SPOOLMAN_HOST;
   webServer.setContentLength(htmStr.length());
   webServer.send(200, "text/plain", htmStr);
 }
@@ -220,10 +224,11 @@ void handleConfigP()
     }
     WIFI_HOSTNAME = webServer.arg("wifi_host");
     PRINTER_HOSTNAME = webServer.arg("printer_host");
+    if (webServer.hasArg("spoolman_host")) { SPOOLMAN_HOST = webServer.arg("spoolman_host"); SPOOLMAN_HOST.trim(); }
     File file = LittleFS.open("/config.ini", "w");
     if (file)
     {
-      file.print("\r\nAP_SSID=" + AP_SSID + "\r\nAP_PASS=" + AP_PASS + "\r\nWIFI_SSID=" + WIFI_SSID + "\r\nWIFI_PASS=" + WIFI_PASS + "\r\nWIFI_HOST=" + WIFI_HOSTNAME + "\r\nPRINTER_HOST=" + PRINTER_HOSTNAME + "\r\n");
+      file.print("\r\nAP_SSID=" + AP_SSID + "\r\nAP_PASS=" + AP_PASS + "\r\nWIFI_SSID=" + WIFI_SSID + "\r\nWIFI_PASS=" + WIFI_PASS + "\r\nWIFI_HOST=" + WIFI_HOSTNAME + "\r\nPRINTER_HOST=" + PRINTER_HOSTNAME + "\r\nSPOOLMAN_HOST=" + SPOOLMAN_HOST + "\r\n");
       file.close();
     }
     String htmStr = "OK";
@@ -236,6 +241,113 @@ void handleConfigP()
   {
     webServer.send(417, "text/plain", "Expectation Failed");
   }
+}
+
+String getSmBaseUrl() {
+  String u = SPOOLMAN_HOST; u.trim();
+  if (!u.startsWith("http://") && !u.startsWith("https://")) u = "http://" + u;
+  int se = u.indexOf("://") + 3;
+  if (u.indexOf(":", se) == -1 && u.indexOf("/", se) == -1) u += ":7912";
+  while (u.endsWith("/")) u.remove(u.length() - 1);
+  return u;
+}
+
+int findJsonIdByName(const String &json, const String &targetName, int reqVendorId = -1) {
+  String lJson = json; lJson.toLowerCase();
+  String needle = "\"name\":\"" + targetName + "\""; needle.toLowerCase();
+  int pos = 0;
+  while (true) {
+    int nPos = lJson.indexOf(needle, pos);
+    if (nPos == -1) {
+      needle = "\"name\": \"" + targetName + "\""; needle.toLowerCase();
+      nPos = lJson.indexOf(needle, pos);
+      if (nPos == -1) return -1;
+    }
+    int objStart = json.lastIndexOf('{', nPos);
+    int idKey = json.indexOf("\"id\":", objStart);
+    if (objStart != -1 && idKey != -1 && idKey < nPos + 200) {
+      int p = idKey + 5;
+      while (p < (int)json.length() && (json[p] == ' ' || json[p] == ':')) p++;
+      int e = p;
+      while (e < (int)json.length() && isDigit(json[e])) e++;
+      int foundId = json.substring(p, e).toInt();
+      if (reqVendorId == -1) return foundId;
+      String slice = json.substring(objStart, min((int)json.length(), nPos + 350));
+      if (slice.indexOf("\"vendor\":{\"id\":" + String(reqVendorId) + ",") != -1 ||
+          slice.indexOf("\"vendor\": {\"id\": " + String(reqVendorId) + ",") != -1) return foundId;
+    }
+    pos = nPos + needle.length();
+  }
+}
+
+int extractFirstId(const String &json) {
+  int idKey = json.indexOf("\"id\":");
+  if (idKey == -1) return -1;
+  int p = idKey + 5;
+  while (p < (int)json.length() && (json[p] == ' ' || json[p] == ':')) p++;
+  int e = p;
+  while (e < (int)json.length() && isDigit(json[e])) e++;
+  return json.substring(p, e).toInt();
+}
+
+void handleSpoolman() {
+  if (SPOOLMAN_HOST == "") { webServer.send(400, "application/json", "{\"error\":\"Spoolman host not configured\"}"); return; }
+  WiFiClient client; HTTPClient http; http.setTimeout(5000);
+  if (!http.begin(client, getSmBaseUrl() + "/api/v1/spool")) { webServer.send(500, "application/json", "{\"error\":\"Invalid URL\"}"); return; }
+  int code = http.GET();
+  if (code == 200) webServer.send(200, "application/json", http.getString());
+  else webServer.send(502, "application/json", "{\"error\":\"Spoolman HTTP " + String(code) + "\"}");
+  http.end();
+}
+
+void handleSpoolmanAdd() {
+  if (SPOOLMAN_HOST == "") { webServer.send(400, "text/plain", "Spoolman host not configured"); return; }
+  String baseUrl = getSmBaseUrl() + "/api/v1";
+  String vendor = webServer.arg("vendor"); vendor.trim(); if (vendor == "") vendor = "Generic";
+  String fName = webServer.arg("filamentName"); fName.trim(); if (fName == "") fName = "PLA";
+  String matId = webServer.arg("materialId");
+  String hex = webServer.arg("colorHex"); hex.replace("#", "");
+  String cName = webServer.arg("colorName"); cName.trim(); if (cName == "") cName = hex;
+  int weight = webServer.arg("weight").toInt(); if (weight <= 0) weight = 1000;
+  String mat = webServer.arg("material"); if (mat == "") mat = "PLA";
+  float dia = webServer.arg("diameter").toFloat(); if (dia <= 0) dia = 1.75;
+  int nTemp = webServer.arg("nozzleTemp").toInt(), bTemp = webServer.arg("bedTemp").toInt();
+  float dens = webServer.arg("density").toFloat();
+  String fullFName = fName + " (" + cName + ")";
+
+  WiFiClient client; HTTPClient http; http.setTimeout(5000);
+  int vendorId = -1;
+  if (http.begin(client, baseUrl + "/vendor")) { if (http.GET() == 200) vendorId = findJsonIdByName(http.getString(), vendor); http.end(); }
+  if (vendorId == -1 && http.begin(client, baseUrl + "/vendor")) {
+    http.addHeader("Content-Type", "application/json");
+    if (http.POST("{\"name\":\"" + vendor + "\",\"comment\":\"Created by: K2 RFID\"}") > 0) vendorId = extractFirstId(http.getString());
+    http.end();
+  }
+  if (vendorId == -1) { webServer.send(500, "text/plain", "Vendor error"); return; }
+
+  int filamentId = -1;
+  if (http.begin(client, baseUrl + "/filament")) { if (http.GET() == 200) filamentId = findJsonIdByName(http.getString(), fullFName, vendorId); http.end(); }
+  if (filamentId == -1 && http.begin(client, baseUrl + "/filament")) {
+    http.addHeader("Content-Type", "application/json");
+    String fBody = "{\"name\":\"" + fullFName + "\",\"vendor_id\":" + String(vendorId) + ",\"material\":\"" + mat + "\",\"diameter\":" + String(dia, 2) + ",\"color_hex\":\"" + hex + "\"";
+    if (nTemp > 0) fBody += ",\"settings_extruder_temp\":" + String(nTemp);
+    if (bTemp > 0) fBody += ",\"settings_bed_temp\":" + String(bTemp);
+    if (dens > 0) fBody += ",\"density\":" + String(dens, 2);
+    fBody += ",\"comment\":\"Created by: K2 RFID | Creality DB ID: " + matId + "\"}";
+    int c = http.POST(fBody);
+    if (c == 200 || c == 201) filamentId = extractFirstId(http.getString());
+    http.end();
+  }
+  if (filamentId == -1) { webServer.send(500, "text/plain", "Filament error"); return; }
+
+  if (http.begin(client, baseUrl + "/spool")) {
+    http.addHeader("Content-Type", "application/json");
+    String sBody = "{\"filament_id\":" + String(filamentId) + ",\"initial_weight\":" + String(weight) + ",\"remaining_weight\":" + String(weight) + ",\"comment\":\"RFID tagged for K2 (Creality DB ID: " + matId + ")\"}";
+    int c = http.POST(sBody);
+    http.end();
+    if (c == 200 || c == 201) { webServer.send(200, "text/plain", "Spool created: " + fullFName); return; }
+  }
+  webServer.send(502, "text/plain", "Failed to create spool");
 }
 
 void handleDb()
@@ -505,7 +617,12 @@ void loadConfig()
         PRINTER_HOSTNAME = split(iniData, "PRINTER_HOST=", "\r\n");
         PRINTER_HOSTNAME.trim();
       }
-      
+
+      if (instr(iniData, "SPOOLMAN_HOST="))
+      {
+        SPOOLMAN_HOST = split(iniData, "SPOOLMAN_HOST=", "\r\n");
+        SPOOLMAN_HOST.trim();
+      }
     }
   }
   else
@@ -513,7 +630,7 @@ void loadConfig()
     File file = LittleFS.open("/config.ini", "w");
     if (file)
     {
-      file.print("\r\nAP_SSID=" + AP_SSID + "\r\nAP_PASS=" + AP_PASS + "\r\nWIFI_SSID=" + WIFI_SSID + "\r\nWIFI_PASS=" + WIFI_PASS + "\r\nWIFI_HOST=" + WIFI_HOSTNAME + "\r\nPRINTER_HOST=" + PRINTER_HOSTNAME + "\r\n");
+      file.print("\r\nAP_SSID=" + AP_SSID + "\r\nAP_PASS=" + AP_PASS + "\r\nWIFI_SSID=" + WIFI_SSID + "\r\nWIFI_PASS=" + WIFI_PASS + "\r\nWIFI_HOST=" + WIFI_HOSTNAME + "\r\nPRINTER_HOST=" + PRINTER_HOSTNAME + "\r\nSPOOLMAN_HOST=" + SPOOLMAN_HOST + "\r\n");
       file.close();
     }
   }
