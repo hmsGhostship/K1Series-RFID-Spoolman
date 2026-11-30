@@ -3,6 +3,7 @@
 #include <WiFi.h>
 #include <ESPmDNS.h>
 #include <WebServer.h>
+#include <HTTPClient.h>
 #include <Update.h>
 #include <LittleFS.h>
 #include "src/includes.h"
@@ -29,6 +30,7 @@ String WIFI_SSID = "";
 String WIFI_PASS = "";
 String WIFI_HOSTNAME = "k2.local";
 String PRINTER_HOSTNAME = "";
+String SPOOLMAN_HOST = "";
 bool encrypted = false;
 
 
@@ -70,6 +72,7 @@ void setup()
   webServer.on("/index.html", HTTP_GET, handleIndex);
   webServer.on("/", HTTP_GET, handleIndex);
   webServer.on("/material_database.json", HTTP_GET, handleDb);
+  webServer.on("/spoolman", HTTP_GET, handleSpoolman);
   webServer.on("/config", HTTP_POST, handleConfigP);
   webServer.on("/spooldata", HTTP_POST, handleSpoolData);
   webServer.on("/update.html", HTTP_POST, []() {
@@ -202,7 +205,7 @@ void handle404()
 
 void handleConfig()
 {
-  String htmStr = AP_SSID + "|-|" + WIFI_SSID + "|-|" + WIFI_HOSTNAME + "|-|" + PRINTER_HOSTNAME;
+  String htmStr = AP_SSID + "|-|" + WIFI_SSID + "|-|" + WIFI_HOSTNAME + "|-|" + PRINTER_HOSTNAME + "|-|" + SPOOLMAN_HOST;
   webServer.setContentLength(htmStr.length());
   webServer.send(200, "text/plain", htmStr);
 }
@@ -223,10 +226,15 @@ void handleConfigP()
     }
     WIFI_HOSTNAME = webServer.arg("wifi_host");
     PRINTER_HOSTNAME = webServer.arg("printer_host");
+    if (webServer.hasArg("spoolman_host"))
+    {
+      SPOOLMAN_HOST = webServer.arg("spoolman_host");
+      SPOOLMAN_HOST.trim();
+    }
     File file = LittleFS.open("/config.ini", "w");
     if (file)
     {
-      file.print("\r\nAP_SSID=" + AP_SSID + "\r\nAP_PASS=" + AP_PASS + "\r\nWIFI_SSID=" + WIFI_SSID + "\r\nWIFI_PASS=" + WIFI_PASS + "\r\nWIFI_HOST=" + WIFI_HOSTNAME + "\r\nPRINTER_HOST=" + PRINTER_HOSTNAME + "\r\n");
+      file.print("\r\nAP_SSID=" + AP_SSID + "\r\nAP_PASS=" + AP_PASS + "\r\nWIFI_SSID=" + WIFI_SSID + "\r\nWIFI_PASS=" + WIFI_PASS + "\r\nWIFI_HOST=" + WIFI_HOSTNAME + "\r\nPRINTER_HOST=" + PRINTER_HOSTNAME + "\r\nSPOOLMAN_HOST=" + SPOOLMAN_HOST + "\r\n");
       file.close();
     }
     String htmStr = "OK";
@@ -239,6 +247,48 @@ void handleConfigP()
   {
     webServer.send(417, "text/plain", "Expectation Failed");
   }
+}
+
+void handleSpoolman()
+{
+  if (SPOOLMAN_HOST == "")
+  {
+    webServer.send(400, "application/json", "{\"error\":\"Spoolman host not configured\"}");
+    return;
+  }
+  String baseUrl = SPOOLMAN_HOST;
+  if (!baseUrl.startsWith("http://") && !baseUrl.startsWith("https://"))
+  {
+    baseUrl = "http://" + baseUrl;
+  }
+  int schemeEnd = baseUrl.indexOf("://") + 3;
+  if (baseUrl.indexOf(":", schemeEnd) == -1 && baseUrl.indexOf("/", schemeEnd) == -1)
+  {
+    baseUrl += ":7912";
+  }
+  while (baseUrl.endsWith("/"))
+  {
+    baseUrl.remove(baseUrl.length() - 1);
+  }
+
+  HTTPClient http;
+  http.setTimeout(5000);
+  if (!http.begin(baseUrl + "/api/v1/spool"))
+  {
+    webServer.send(500, "application/json", "{\"error\":\"Invalid Spoolman URL\"}");
+    return;
+  }
+  int httpCode = http.GET();
+  if (httpCode == 200)
+  {
+    String payload = http.getString();
+    webServer.send(200, "application/json", payload);
+  }
+  else
+  {
+    webServer.send(502, "application/json", "{\"error\":\"Spoolman HTTP " + String(httpCode) + "\"}");
+  }
+  http.end();
 }
 
 void handleDb()
@@ -336,7 +386,7 @@ void updateFw()
           }
           int md5BufSize = md5Hash.length() + 1;
           char md5Buf[md5BufSize];
-          md5Hash.toCharArray(md5Buf, md5BufSize) ;
+          md5Hash.toCharArray(md5Buf, md5BufSize);
           Update.setMD5(md5Buf);
           long bsent = 0;
           int cprog = 0;
@@ -345,7 +395,7 @@ void updateFw()
             updateFile.read((uint8_t *)ibuffer, 1);
             Update.write(ibuffer, sizeof(ibuffer));
             bsent++;
-            int progr = ((double)bsent /  updateSize) * 100;
+            int progr = ((double)bsent / updateSize) * 100;
             if (progr >= cprog) {
               cprog = progr + 10;
             }
@@ -508,7 +558,12 @@ void loadConfig()
         PRINTER_HOSTNAME = split(iniData, "PRINTER_HOST=", "\r\n");
         PRINTER_HOSTNAME.trim();
       }
-      
+
+      if (instr(iniData, "SPOOLMAN_HOST="))
+      {
+        SPOOLMAN_HOST = split(iniData, "SPOOLMAN_HOST=", "\r\n");
+        SPOOLMAN_HOST.trim();
+      }
     }
   }
   else
@@ -516,7 +571,7 @@ void loadConfig()
     File file = LittleFS.open("/config.ini", "w");
     if (file)
     {
-      file.print("\r\nAP_SSID=" + AP_SSID + "\r\nAP_PASS=" + AP_PASS + "\r\nWIFI_SSID=" + WIFI_SSID + "\r\nWIFI_PASS=" + WIFI_PASS + "\r\nWIFI_HOST=" + WIFI_HOSTNAME + "\r\nPRINTER_HOST=" + PRINTER_HOSTNAME + "\r\n");
+      file.print("\r\nAP_SSID=" + AP_SSID + "\r\nAP_PASS=" + AP_PASS + "\r\nWIFI_SSID=" + WIFI_SSID + "\r\nWIFI_PASS=" + WIFI_PASS + "\r\nWIFI_HOST=" + WIFI_HOSTNAME + "\r\nPRINTER_HOST=" + PRINTER_HOSTNAME + "\r\nSPOOLMAN_HOST=" + SPOOLMAN_HOST + "\r\n");
       file.close();
     }
   }
