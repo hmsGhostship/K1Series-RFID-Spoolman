@@ -9,11 +9,12 @@
 #define SS_PIN 15
 #define RST_PIN 0
 #define SPK_PIN 16
+#define MODE_PIN 4  // D2 am NodeMCU (gegen GND schalten für LESEN)
 
 MFRC522 mfrc522(SS_PIN, RST_PIN);
 MFRC522::MIFARE_Key key;
 MFRC522::MIFARE_Key ekey;
-ESP8266WebServer webServer;
+ESP8266WebServer webServer(80);
 AES aes;
 File upFile;
 String upMsg;
@@ -31,22 +32,59 @@ String PRINTER_HOSTNAME = "";
 String SPOOLMAN_HOST = "";
 bool encrypted = false;
 
+bool readMode = false;
+int lastHwState = HIGH;
+String lastReadData = "";
+String lastReadStatus = "";
+unsigned long readSeq = 0;
+
+void beepMode(bool isRead) {
+  if (isRead) {
+    // 2x kurzer hoher Piepton = LESEN
+    tone(SPK_PIN, 1200, 100);
+    delay(150);
+    tone(SPK_PIN, 1200, 100);
+  } else {
+    // 1x langer tieferer Piepton = SCHREIBEN
+    tone(SPK_PIN, 800, 300);
+  }
+}
+
+void updateHwSwitch() {
+  int hwState = digitalRead(MODE_PIN);
+  if (hwState != lastHwState) {
+    lastHwState = hwState;
+    readMode = (hwState == LOW);
+    beepMode(readMode);
+    Serial.printf("Hardware-Schalter: %s\n", readMode ? "LESEN" : "SCHREIBEN");
+  }
+}
+
 void setup()
 {
+  Serial.begin(115200);
+  Serial.println("ESP8266 setup started");
+  pinMode(SPK_PIN, OUTPUT);
+  pinMode(MODE_PIN, INPUT_PULLUP);
+  lastHwState = digitalRead(MODE_PIN);
+  readMode = (lastHwState == LOW);
+
   LittleFS.begin();
   loadConfig();
+  beepMode(readMode);
   SPI.begin();
   mfrc522.PCD_Init();
   key = {255, 255, 255, 255, 255, 255};
-  pinMode(SPK_PIN, OUTPUT);
   if (AP_SSID == "" || AP_PASS == "")
   {
     AP_SSID = "K2_RFID";
     AP_PASS = "password";
   }
+  WiFi.mode(WIFI_AP_STA);
   WiFi.softAPConfig(Server_IP, Server_IP, Subnet_Mask);
-  WiFi.softAP(AP_SSID.c_str(), AP_PASS.c_str());
-  WiFi.softAPConfig(Server_IP, Server_IP, Subnet_Mask);
+  bool apStarted = WiFi.softAP(AP_SSID.c_str(), AP_PASS.c_str());
+
+  Serial.printf("AP gestartet: %s | Name: %s | IP: %s\n", apStarted ? "ja" : "nein", AP_SSID.c_str(), WiFi.softAPIP().toString().c_str());
 
   if (WIFI_SSID != "" && WIFI_PASS != "")
   {
@@ -56,7 +94,8 @@ void setup()
     WiFi.begin(WIFI_SSID.c_str(), WIFI_PASS.c_str());
     if (WiFi.waitForConnectResult() == WL_CONNECTED)
     {
-      IPAddress LAN_IP = WiFi.localIP();
+      Serial.print("ESP8266-Heimnetz-IP: ");
+      Serial.println(WiFi.localIP());
     }
   }
   if (WIFI_HOSTNAME != "")
@@ -72,13 +111,15 @@ void setup()
   webServer.on("/material_database.json", HTTP_GET, handleDb);
   webServer.on("/spoolman", HTTP_GET, handleSpoolman);
   webServer.on("/spoolman/add", HTTP_POST, handleSpoolmanAdd);
+  webServer.on("/mode", HTTP_GET, handleModeGet);
+  webServer.on("/mode", HTTP_POST, handleModePost);
   webServer.on("/config", HTTP_POST, handleConfigP);
   webServer.on("/spooldata", HTTP_POST, handleSpoolData);
   webServer.on("/update.html", HTTP_POST, []() {
     webServer.send(200, "text/plain", upMsg);
     delay(1000);
     ESP.restart();
-    }, []() {
+  }, []() {
     handleFwUpdate();
   });
   webServer.on("/updatedb.html", HTTP_POST, []() {
@@ -94,6 +135,7 @@ void setup()
 
 void loop()
 {
+  updateHwSwitch();
   webServer.handleClient();
   if (!mfrc522.PICC_IsNewCardPresent())
     return;
@@ -106,6 +148,7 @@ void loop()
   MFRC522::PICC_Type piccType = mfrc522.PICC_GetType(mfrc522.uid.sak);
   if (piccType != MFRC522::PICC_TYPE_MIFARE_MINI && piccType != MFRC522::PICC_TYPE_MIFARE_1K && piccType != MFRC522::PICC_TYPE_MIFARE_4K)
   {
+    Serial.println("Unsupported card type");
     tone(SPK_PIN, 400, 400);
     delay(2000);
     return;
@@ -117,6 +160,7 @@ void loop()
   status = (MFRC522::StatusCode)mfrc522.PCD_Authenticate(MFRC522::PICC_CMD_MF_AUTH_KEY_A, 7, &key, &(mfrc522.uid));
   if (status != MFRC522::STATUS_OK)
   {
+    mfrc522.PCD_StopCrypto1();
     if (!mfrc522.PICC_IsNewCardPresent())
       return;
     if (!mfrc522.PICC_ReadCardSerial())
@@ -124,51 +168,102 @@ void loop()
     status = (MFRC522::StatusCode)mfrc522.PCD_Authenticate(MFRC522::PICC_CMD_MF_AUTH_KEY_A, 7, &ekey, &(mfrc522.uid));
     if (status != MFRC522::STATUS_OK)
     {
+      Serial.println("Both keys failed");
+      if (readMode) {
+        lastReadData = "";
+        lastReadStatus = "AUTH_FAIL";
+        readSeq++;
+      }
+      mfrc522.PCD_StopCrypto1();
+      mfrc522.PICC_HaltA();
       tone(SPK_PIN, 400, 150);
       delay(300);
       tone(SPK_PIN, 400, 150);
-      delay(2000);
+      delay(1500);
       return;
     }
     encrypted = true;
   }
 
-  byte blockData[17];
-  byte encData[16];
-  int blockID = 4;
-  for (int i = 0; i < spoolData.length(); i += 16)
+  if (readMode)
   {
-    spoolData.substring(i, i + 16).getBytes(blockData, 17);
-    if (blockID >= 4 && blockID < 7)
+    String tagStr = "";
+    bool readOk = true;
+    for (byte blockID = 4; blockID < 7; blockID++)
     {
-      aes.encrypt(1, blockData, encData);
-      mfrc522.MIFARE_Write(blockID, encData, 16);
+      byte buffer[18];
+      byte byteCount = sizeof(buffer);
+      status = (MFRC522::StatusCode)mfrc522.MIFARE_Read(blockID, buffer, &byteCount);
+      if (status != MFRC522::STATUS_OK)
+      {
+        readOk = false;
+        break;
+      }
+      byte decData[16];
+      if (encrypted)
+      {
+        aes.decrypt(1, buffer, decData);
+      }
+      else
+      {
+        memcpy(decData, buffer, 16);
+      }
+      for (int i = 0; i < 16; i++)
+      {
+        if (decData[i] >= 32 && decData[i] <= 126)
+          tagStr += (char)decData[i];
+      }
     }
-    blockID++;
+    lastReadData = readOk ? tagStr : "";
+    lastReadStatus = readOk ? "OK" : "READ_FAIL";
+    readSeq++;
+    Serial.println("Read Tag: " + lastReadData + " (" + lastReadStatus + ")");
+    if (readOk) {
+      beepMode(true);
+    } else {
+      beepMode(false);
+    }
   }
-
-  if (!encrypted)
+  else
   {
-    byte buffer[18];
-    byte byteCount = sizeof(buffer);
-    byte block = 7;
-    status = mfrc522.MIFARE_Read(block, buffer, &byteCount);
-    int y = 0;
-    for (int i = 10; i < 16; i++)
+    byte blockData[17];
+    byte encData[16];
+    int blockID = 4;
+    for (unsigned int i = 0; i < spoolData.length(); i += 16)
     {
-      buffer[i] = ekey.keyByte[y];
-      y++;
+      spoolData.substring(i, i + 16).getBytes(blockData, 17);
+      if (blockID >= 4 && blockID < 7)
+      {
+        aes.encrypt(1, blockData, encData);
+        mfrc522.MIFARE_Write(blockID, encData, 16);
+      }
+      blockID++;
     }
-    for (int i = 0; i < 6; i++)
+
+    if (!encrypted)
     {
-      buffer[i] = ekey.keyByte[i];
+      byte buffer[18];
+      byte byteCount = sizeof(buffer);
+      byte block = 7;
+      status = (MFRC522::StatusCode)mfrc522.MIFARE_Read(block, buffer, &byteCount);
+      int y = 0;
+      for (int i = 10; i < 16; i++)
+      {
+        buffer[i] = ekey.keyByte[y];
+        y++;
+      }
+      for (int i = 0; i < 6; i++)
+      {
+        buffer[i] = ekey.keyByte[i];
+      }
+      mfrc522.MIFARE_Write(7, buffer, 16);
     }
-    mfrc522.MIFARE_Write(7, buffer, 16);
+    Serial.println("Card processed successfully");
+    tone(SPK_PIN, 1000, 200);
   }
 
   mfrc522.PICC_HaltA();
   mfrc522.PCD_StopCrypto1();
-  tone(SPK_PIN, 1000, 200);
   delay(2000);
 }
 
@@ -191,6 +286,39 @@ void createKey()
   }
 }
 
+void handleModeGet()
+{
+  updateHwSwitch();
+  String json = "{\"mode\":\"" + String(readMode ? "read" : "write") + "\",";
+  json += "\"hwLocked\":" + String(lastHwState == LOW ? "true" : "false") + ",";
+  json += "\"seq\":" + String(readSeq) + ",";
+  json += "\"status\":\"" + lastReadStatus + "\",";
+  json += "\"data\":\"" + lastReadData + "\"}";
+  webServer.send(200, "application/json", json);
+}
+
+void handleModePost()
+{
+  updateHwSwitch();
+  if (lastHwState == LOW)
+  {
+    webServer.send(409, "text/plain", "Hardware switch is set to READ");
+    return;
+  }
+  if (webServer.hasArg("mode"))
+  {
+    readMode = (webServer.arg("mode") == "read");
+    saveConfig();
+    beepMode(readMode);
+    Serial.printf("Web-Schalter: %s\n", readMode ? "LESEN" : "SCHREIBEN");
+    webServer.send(200, "text/plain", readMode ? "read" : "write");
+  }
+  else
+  {
+    webServer.send(400, "text/plain", "Missing mode");
+  }
+}
+
 void handleIndex()
 {
   webServer.send_P(200, "text/html", indexData);
@@ -206,6 +334,23 @@ void handleConfig()
   String htmStr = AP_SSID + "|-|" + WIFI_SSID + "|-|" + WIFI_HOSTNAME + "|-|" + PRINTER_HOSTNAME + "|-|" + SPOOLMAN_HOST;
   webServer.setContentLength(htmStr.length());
   webServer.send(200, "text/plain", htmStr);
+}
+
+void saveConfig()
+{
+  File file = LittleFS.open("/config.ini", "w");
+  if (file)
+  {
+    file.print("\r\nAP_SSID=" + AP_SSID +
+               "\r\nAP_PASS=" + AP_PASS +
+               "\r\nWIFI_SSID=" + WIFI_SSID +
+               "\r\nWIFI_PASS=" + WIFI_PASS +
+               "\r\nWIFI_HOST=" + WIFI_HOSTNAME +
+               "\r\nPRINTER_HOST=" + PRINTER_HOSTNAME +
+               "\r\nSPOOLMAN_HOST=" + SPOOLMAN_HOST +
+               "\r\nMODE=" + String(readMode ? "read" : "write") + "\r\n");
+    file.close();
+  }
 }
 
 void handleConfigP()
@@ -225,12 +370,7 @@ void handleConfigP()
     WIFI_HOSTNAME = webServer.arg("wifi_host");
     PRINTER_HOSTNAME = webServer.arg("printer_host");
     if (webServer.hasArg("spoolman_host")) { SPOOLMAN_HOST = webServer.arg("spoolman_host"); SPOOLMAN_HOST.trim(); }
-    File file = LittleFS.open("/config.ini", "w");
-    if (file)
-    {
-      file.print("\r\nAP_SSID=" + AP_SSID + "\r\nAP_PASS=" + AP_PASS + "\r\nWIFI_SSID=" + WIFI_SSID + "\r\nWIFI_PASS=" + WIFI_PASS + "\r\nWIFI_HOST=" + WIFI_HOSTNAME + "\r\nPRINTER_HOST=" + PRINTER_HOSTNAME + "\r\nSPOOLMAN_HOST=" + SPOOLMAN_HOST + "\r\n");
-      file.close();
-    }
+    saveConfig();
     String htmStr = "OK";
     webServer.setContentLength(htmStr.length());
     webServer.send(200, "text/plain", htmStr);
@@ -623,18 +763,22 @@ void loadConfig()
         SPOOLMAN_HOST = split(iniData, "SPOOLMAN_HOST=", "\r\n");
         SPOOLMAN_HOST.trim();
       }
+            if (instr(iniData, "MODE="))
+      {
+        String m = split(iniData, "MODE=", "\r\n");
+        m.trim();
+        m.toLowerCase();
+        if (lastHwState != LOW)
+        {
+          readMode = (m == "read");
+        }
+      }
     }
   }
   else
   {
-    File file = LittleFS.open("/config.ini", "w");
-    if (file)
-    {
-      file.print("\r\nAP_SSID=" + AP_SSID + "\r\nAP_PASS=" + AP_PASS + "\r\nWIFI_SSID=" + WIFI_SSID + "\r\nWIFI_PASS=" + WIFI_PASS + "\r\nWIFI_HOST=" + WIFI_HOSTNAME + "\r\nPRINTER_HOST=" + PRINTER_HOSTNAME + "\r\nSPOOLMAN_HOST=" + SPOOLMAN_HOST + "\r\n");
-      file.close();
-    }
+    saveConfig();
   }
-
   if (LittleFS.exists("/spool.ini"))
   {
     File file = LittleFS.open("/spool.ini", "r");

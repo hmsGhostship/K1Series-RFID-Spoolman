@@ -1,4 +1,5 @@
 #include "AES.h"
+#include "mbedtls/aes.h"
 
 static byte s_fwd [256] PROGMEM =
 {
@@ -159,5 +160,19 @@ int AES::encrypt(int keytype, byte plain[16], byte cipher[16])
     }
     shift_sub_rows(s1);
     copy_and_key(cipher, s1, (byte *)(key_sched + r * 16));
+  return 0;
+}
+
+int AES::decrypt(int keytype, byte cipher[16], byte plain[16])
+{
+  mbedtls_aes_context ctx;
+  mbedtls_aes_init(&ctx);
+  if (keytype == 0) {
+    mbedtls_aes_setkey_dec(&ctx, u_key, 128);
+  } else {
+    mbedtls_aes_setkey_dec(&ctx, d_key, 128);
+  }
+  mbedtls_aes_crypt_ecb(&ctx, MBEDTLS_AES_DECRYPT, cipher, plain);
+  mbedtls_aes_free(&ctx);
   return 0;
 }

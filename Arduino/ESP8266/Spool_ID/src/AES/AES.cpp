@@ -1,4 +1,5 @@
 #include "AES.h"
+#include <bearssl/bearssl_block.h>
 
 static byte s_fwd [256] PROGMEM =
 {
@@ -159,5 +160,19 @@ int AES::encrypt(int keytype, byte plain[16], byte cipher[16])
     }
     shift_sub_rows(s1);
     copy_and_key(cipher, s1, (byte *)(key_sched + r * 16));
+  return 0;
+}
+
+int AES::decrypt(int keytype, byte cipher[16], byte plain[16])
+{
+  br_aes_small_cbcdec_keys ctx;
+  byte iv[16] = {0};
+  if (keytype == 0) {
+    br_aes_small_cbcdec_init(&ctx, u_key, 16);
+  } else {
+    br_aes_small_cbcdec_init(&ctx, d_key, 16);
+  }
+  memcpy(plain, cipher, 16);
+  br_aes_small_cbcdec_run(&ctx, iv, plain, 16);
   return 0;
 }
