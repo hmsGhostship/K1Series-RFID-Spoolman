@@ -1,0 +1,15 @@
+# .NET / Visual Studio Build-Ordner & Caches
+[Bb]in/
+[Oo]bj/
+packages/
+*.user
+*.suo
+*.cache
+
+# PlatformIO (ESP32 / Arduino) Build-Ordner
+.pio/
+.pioenvs/
+.piolibdeps/
+
+# Lokale VS Code Einstellungen
+.vscode/
