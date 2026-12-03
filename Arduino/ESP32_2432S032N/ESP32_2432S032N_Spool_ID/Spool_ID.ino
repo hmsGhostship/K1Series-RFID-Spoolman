@@ -23,7 +23,11 @@
 #define PN532_IRQ   32
 #define PN532_RESET 33
 #define SPK_PIN     26   // Onboard-Lautsprecher-Anschluss (oder frei waehlbar)
-#define MODE_PIN    25   // Freier Pin fuer deinen Taster gegen GND (mit INPUT_PULLUP)
+#define MODE_PIN    0   // Freier Pin fuer deinen Taster gegen GND (mit INPUT_PULLUP)
+#define BAT_PIN     35   // Freier ADC1-Pin an der 2. weißen JST-Buchse (mit 1:1 Spannungsteiler)
+
+// Display-Ausrichtung (0 = Hoch, 1 = Quer, 2 = Hoch 180°, 3 = Quer 180°)
+#define DISPLAY_ROTATION 2
 
 // ESP32-2432S032N Onboard ST7789 LCD (HSPI)
 #define TFT_MOSI    13
@@ -192,6 +196,45 @@ void lookupMaterialInDb(const String &matId) {
   f.close();
 }
 
+int getBatteryPercent() {
+  if (BAT_PIN < 0) return -1;
+  uint32_t mv = 0;
+  for (int i = 0; i < 8; i++) {
+    mv += analogReadMilliVolts(BAT_PIN);
+    delay(2);
+  }
+  float batVolt = (mv / 8.0f) * 2.0f / 1000.0f; // Faktor 2 wegen 1:1 Spannungsteiler
+  if (batVolt < 2.5f) return -1; // Kein Akku angeschlossen / Pin offen
+  int pct = (int)((batVolt - 3.30f) / (4.20f - 3.30f) * 100.0f);
+  if (pct > 100) pct = 100;
+  if (pct < 0) pct = 0;
+  return pct;
+}
+
+void drawBatteryIcon(int x, int y, int pct) {
+  if (pct < 0) return;
+  uint16_t col = (pct > 30) ? ST77XX_WHITE : ((pct > 15) ? tft.color565(255, 200, 0) : tft.color565(255, 80, 80));
+  tft.drawRoundRect(x, y, 26, 13, 2, col);
+  tft.fillRect(x + 26, y + 3, 3, 7, col);
+  int fillW = (pct * 22) / 100;
+  if (fillW > 0) tft.fillRect(x + 2, y + 2, fillW, 9, col);
+
+  tft.setFont(&FreeSans9pt7b);
+  tft.setTextColor(col);
+  tft.setCursor(x - 38, y + 12);
+  tft.print(String(pct) + "%");
+}
+
+void printCenteredInBox(const String &txt, int boxX, int boxW, int y, const GFXfont *font, uint16_t color) {
+  tft.setFont(font);
+  tft.setTextColor(color);
+  int16_t x1, y1;
+  uint16_t w, h;
+  tft.getTextBounds(txt, 0, y, &x1, &y1, &w, &h);
+  tft.setCursor(boxX + (boxW - w) / 2, y);
+  tft.print(txt);
+}
+
 void updateDisplay() {
   uint16_t bgCol      = tft.color565(24, 28, 36);
   uint16_t cardCol    = tft.color565(38, 44, 56);
@@ -200,37 +243,12 @@ void updateDisplay() {
   uint16_t readBadge  = tft.color565(34, 139, 87);
   uint16_t writeBadge = tft.color565(200, 45, 45);
   bool writeAct       = isWriteActive();
+  int batPct          = getBatteryPercent();
 
   updateLed(writeAct);
   tft.fillScreen(bgCol);
 
-  // 1. Obere Status-Leiste
-  uint16_t headerCol = writeAct ? writeBadge : readBadge;
-  tft.fillRoundRect(10, 8, 300, 30, 8, headerCol);
-  String modeTxt = writeAct
-    ? (lastHwState == LOW ? "WRITE MODE (BUTTON)" : "WRITE MODE")
-    : "READ MODE";
-  printCentered(modeTxt, 29, &FreeSansBold9pt7b, ST77XX_WHITE);
-
-  // 2. Linke Karte 1: BRAND (y = 44, Höhe = 42)
-  tft.fillRoundRect(10, 44, 204, 42, 6, cardCol);
-  tft.drawRoundRect(10, 44, 204, 42, 6, borderCol);
-  tft.setFont(&FreeSans9pt7b);
-  tft.setTextColor(labelCol);
-  tft.setCursor(18, 60);
-  tft.print("BRAND");
-  tft.setFont(&FreeSansBold9pt7b);
-  tft.setTextColor(ST77XX_WHITE);
-  tft.setCursor(18, 80);
-  String bTxt = dispBrand;
-  if (bTxt.length() > 17) bTxt = bTxt.substring(0, 16) + "..";
-  tft.print(bTxt);
-
-  // 3. Linke Karte 2: MATERIAL + ID (y = 92, Höhe = 60 -> viel Platz!)
-  tft.fillRoundRect(10, 92, 204, 60, 6, cardCol);
-  tft.drawRoundRect(10, 92, 204, 60, 6, borderCol);
-
-  // Trenne Name und "(ID)" für saubere 2-zeilige Darstellung
+  // Materialname und ID trennen
   String matName = dispType;
   String matIdBadge = "";
   int pOpen = dispType.lastIndexOf('(');
@@ -241,70 +259,106 @@ void updateDisplay() {
     matIdBadge = "ID: " + dispType.substring(pOpen + 1, pClose);
   }
 
-  tft.setFont(&FreeSans9pt7b);
-  tft.setTextColor(labelCol);
-  tft.setCursor(18, 108);
-  tft.print("MATERIAL");
-
-  // ID oben rechts in der Material-Karte anzeigen
-  if (matIdBadge != "") {
-    tft.setTextColor(tft.color565(130, 180, 255));
-    tft.setCursor(132, 108);
-    tft.print(matIdBadge);
-  }
-
-  // Materialname über volle Kartenbreite
-  tft.setFont(&FreeSansBold9pt7b);
-  tft.setTextColor(ST77XX_WHITE);
-  tft.setCursor(18, 134);
-  if (matName.length() > 18) matName = matName.substring(0, 17) + "..";
-  tft.print(matName);
-
-  // 4. Linke Karte 3: SIZE einzeilig nebeneinander (y = 158, Höhe = 30)
-  tft.fillRoundRect(10, 158, 204, 30, 6, cardCol);
-  tft.drawRoundRect(10, 158, 204, 30, 6, borderCol);
-  tft.setFont(&FreeSans9pt7b);
-  tft.setTextColor(labelCol);
-  tft.setCursor(18, 178);
-  tft.print("SIZE:");
-  tft.setFont(&FreeSansBold9pt7b);
-  tft.setTextColor(ST77XX_WHITE);
-  tft.setCursor(74, 178);
-  tft.print(dispSize);
-
-  // 5. Rechte Spalte: Große Farbvorschau-Karte + Hex-Code (y = 44, Höhe = 144)
-  tft.fillRoundRect(222, 44, 88, 144, 6, cardCol);
-  tft.drawRoundRect(222, 44, 88, 144, 6, borderCol);
-
-  tft.setFont(&FreeSans9pt7b);
-  tft.setTextColor(labelCol);
-  tft.setCursor(238, 61);
-  tft.print("COLOR");
-
-  uint16_t spoolCol = hexTo565(dispColor);
-  tft.fillRoundRect(232, 70, 68, 86, 6, spoolCol);
-  tft.drawRoundRect(232, 70, 68, 86, 6, ST77XX_WHITE);
-
   String hexUpper = dispColor;
   hexUpper.replace("#", "");
   hexUpper.toUpperCase();
-  tft.setFont(&FreeSans9pt7b);
-  tft.setTextColor(ST77XX_WHITE);
-  tft.setCursor(231, 180);
-  tft.print("#" + hexUpper);
+  uint16_t spoolCol = hexTo565(dispColor);
+  uint16_t statusTextCol = (dispMsgColor == ST77XX_RED) ? tft.color565(255, 95, 95) : tft.color565(110, 231, 160);
+  uint16_t headerCol = writeAct ? writeBadge : readBadge;
 
-  // 6. Untere Status-Leiste (y = 194, Höhe = 38)
-  tft.fillRoundRect(10, 194, 300, 38, 6, cardCol);
-  tft.drawRoundRect(10, 194, 300, 38, 6, borderCol);
+  if (DISPLAY_ROTATION == 1 || DISPLAY_ROTATION == 3) {
+    // ================= QUERFORMAT (320 x 240) =================
+    tft.fillRoundRect(10, 8, 300, 30, 8, headerCol);
+    String modeTxt = writeAct ? (lastHwState == LOW ? "WRITE (BTN)" : "WRITE MODE") : "READ MODE";
+    int hdrW = (batPct >= 0) ? 215 : 300;
+    printCenteredInBox(modeTxt, 10, hdrW, 29, &FreeSansBold9pt7b, ST77XX_WHITE);
+    if (batPct >= 0) drawBatteryIcon(274, 16, batPct);
 
-  uint16_t statusTextCol = (dispMsgColor == ST77XX_RED)
-    ? tft.color565(255, 95, 95)
-    : tft.color565(110, 231, 160);
+    // BRAND
+    tft.fillRoundRect(10, 44, 204, 42, 6, cardCol);
+    tft.drawRoundRect(10, 44, 204, 42, 6, borderCol);
+    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(18, 60); tft.print("BRAND");
+    tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(18, 80);
+    tft.print(dispBrand.length() > 17 ? dispBrand.substring(0, 16) + ".." : dispBrand);
 
-  String m = dispMsg;
-  if (m.length() > 26) m = m.substring(0, 25) + "..";
-  printCentered(m, 218, &FreeSansBold9pt7b, statusTextCol);
+    // MATERIAL + ID
+    tft.fillRoundRect(10, 92, 204, 60, 6, cardCol);
+    tft.drawRoundRect(10, 92, 204, 60, 6, borderCol);
+    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(18, 108); tft.print("MATERIAL");
+    if (matIdBadge != "") {
+      tft.setTextColor(tft.color565(130, 180, 255)); tft.setCursor(132, 108); tft.print(matIdBadge);
+    }
+    tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(18, 134);
+    tft.print(matName.length() > 18 ? matName.substring(0, 17) + ".." : matName);
+
+    // SIZE (einzeilig)
+    tft.fillRoundRect(10, 158, 204, 30, 6, cardCol);
+    tft.drawRoundRect(10, 158, 204, 30, 6, borderCol);
+    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(18, 178); tft.print("SIZE:");
+    tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(74, 178); tft.print(dispSize);
+
+    // COLOR (rechts)
+    tft.fillRoundRect(222, 44, 88, 144, 6, cardCol);
+    tft.drawRoundRect(222, 44, 88, 144, 6, borderCol);
+    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(238, 61); tft.print("COLOR");
+    tft.fillRoundRect(232, 70, 68, 86, 6, spoolCol);
+    tft.drawRoundRect(232, 70, 68, 86, 6, ST77XX_WHITE);
+    tft.setFont(&FreeSans9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(231, 180); tft.print("#" + hexUpper);
+
+    // STATUS UNTEN
+    tft.fillRoundRect(10, 194, 300, 38, 6, cardCol);
+    tft.drawRoundRect(10, 194, 300, 38, 6, borderCol);
+    String m = dispMsg.length() > 26 ? dispMsg.substring(0, 25) + ".." : dispMsg;
+    printCenteredInBox(m, 10, 300, 218, &FreeSansBold9pt7b, statusTextCol);
+
+  } else {
+    // ================= HOCHFORMAT (240 x 320) - 1-Spalten-Design =================
+    // 1. Header (y = 8, H = 34)
+    tft.fillRoundRect(8, 8, 224, 34, 8, headerCol);
+    String modeTxt = writeAct ? (lastHwState == LOW ? "WRITE (BTN)" : "WRITE MODE") : "READ MODE";
+    int hdrW = (batPct >= 0) ? 145 : 224;
+    printCenteredInBox(modeTxt, 8, hdrW, 31, &FreeSansBold9pt7b, ST77XX_WHITE);
+    if (batPct >= 0) drawBatteryIcon(198, 18, batPct);
+
+    // 2. BRAND (y = 48, H = 48)
+    tft.fillRoundRect(8, 48, 224, 48, 6, cardCol);
+    tft.drawRoundRect(8, 48, 224, 48, 6, borderCol);
+    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(16, 65); tft.print("BRAND");
+    tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(16, 87);
+    tft.print(dispBrand.length() > 19 ? dispBrand.substring(0, 18) + ".." : dispBrand);
+
+    // 3. MATERIAL + ID (y = 102, H = 56)
+    tft.fillRoundRect(8, 102, 224, 56, 6, cardCol);
+    tft.drawRoundRect(8, 102, 224, 56, 6, borderCol);
+    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(16, 119); tft.print("MATERIAL");
+    if (matIdBadge != "") {
+      tft.setTextColor(tft.color565(130, 180, 255)); tft.setCursor(148, 119); tft.print(matIdBadge);
+    }
+    tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(16, 145);
+    tft.print(matName.length() > 19 ? matName.substring(0, 18) + ".." : matName);
+
+    // 4. SIZE einzeilig (y = 164, H = 34)
+    tft.fillRoundRect(8, 164, 224, 34, 6, cardCol);
+    tft.drawRoundRect(8, 164, 224, 34, 6, borderCol);
+    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(16, 186); tft.print("SPOOL SIZE:");
+    tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(135, 186); tft.print(dispSize);
+
+    // 5. COLOR über volle Breite mit Hex-Wert daneben (y = 204, H = 62)
+    tft.fillRoundRect(8, 204, 224, 62, 6, cardCol);
+    tft.drawRoundRect(8, 204, 224, 62, 6, borderCol);
+    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(16, 225); tft.print("COLOR");
+    tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(16, 250); tft.print("#" + hexUpper);
+    tft.fillRoundRect(148, 212, 74, 46, 6, spoolCol);
+    tft.drawRoundRect(148, 212, 74, 46, 6, ST77XX_WHITE);
+
+    // 6. STATUS UNTEN (y = 272, H = 40)
+    tft.fillRoundRect(8, 272, 224, 40, 6, cardCol);
+    tft.drawRoundRect(8, 272, 224, 40, 6, borderCol);
+    String m = dispMsg.length() > 21 ? dispMsg.substring(0, 20) + ".." : dispMsg;
+    printCenteredInBox(m, 8, 224, 297, &FreeSansBold9pt7b, statusTextCol);
+  }
 }
+
 
 void setup() {
   Serial.begin(115200);
@@ -318,7 +372,7 @@ void setup() {
   digitalWrite(TFT_BL, HIGH); // Hintergrundbeleuchtung an
   hspi.begin(TFT_SCLK, -1, TFT_MOSI, TFT_CS);
   tft.init(240, 320);
-  tft.setRotation(1); // Querformat (1 oder 3 je nach Einbaurichtung)
+  tft.setRotation(DISPLAY_ROTATION); // Querformat (1 oder 3 je nach Einbaurichtung)
   Serial.println("ESP32 PN532 setup started");
   pinMode(MODE_PIN, INPUT_PULLUP);
   lastHwState = digitalRead(MODE_PIN);
@@ -404,22 +458,31 @@ void setup() {
   });
   webServer.on("/favicon.ico", HTTP_GET, []() { webServer.send(204); });
   webServer.on("/update.html", HTTP_POST, []() {
-    webServer.send(200, "text/plain", upMsg);
+  webServer.send(200, "text/plain", upMsg);
     delay(1000);
     ESP.restart();
   }, []() { handleFwUpdate(); });
   webServer.on("/updatedb.html", HTTP_POST, []() {
     webServer.send(200, "text/plain", upMsg);
-    delay(1000);
-    ESP.restart();
   }, []() { handleDbUpdate(); });
+    webServer.on("/resetdb", HTTP_POST, []() {
+    if (LittleFS.exists("/matdb.gz")) LittleFS.remove("/matdb.gz");
+    if (LittleFS.exists("/idmap.txt")) LittleFS.remove("/idmap.txt");
+    webServer.send(200, "text/plain", "Database reset to factory default!");
+  });
   webServer.onNotFound(handle404);
   webServer.begin();
 }
 
 void loop() {
-  updateHwSwitch();
-  webServer.handleClient();
+updateHwSwitch();
+webServer.handleClient();
+
+static unsigned long lastBatCheck = 0;
+if (BAT_PIN >= 0 && millis() - lastBatCheck > 30000) {
+   lastBatCheck = millis();
+  updateDisplay();
+}
 
 static unsigned long lastNfcCheck = 0;
 static unsigned long lastTagTime = 0;
@@ -574,14 +637,17 @@ void handleDisplayUpdate() {
 void handleModeGet() {
   updateHwSwitch();
   bool activeWrite = isWriteActive();
+  int batPct = getBatteryPercent();
   String json = "{\"mode\":\"" + String(activeWrite ? "write" : "read") + "\",";
   json += "\"setupMode\":\"" + String(readMode ? "read" : "write") + "\",";
   json += "\"hwPressed\":" + String(lastHwState == LOW ? "true" : "false") + ",";
+  json += "\"bat\":" + String(batPct) + ",";
   json += "\"seq\":" + String(readSeq) + ",";
   json += "\"status\":\"" + lastReadStatus + "\",";
   json += "\"data\":\"" + lastReadData + "\"}";
   webServer.send(200, "application/json", json);
 }
+
 
 void handleModePost() {
   if (webServer.hasArg("mode")) {

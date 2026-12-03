@@ -1,4 +1,4 @@
-static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
+static const char indexData[] PROGMEM = R"html(<!DOCTYPE html>
 <html>
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -50,8 +50,8 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
       const setupLbl = document.getElementById("setupModeLabel");
       if (cb) cb.checked = (setupMode === "write");
       if (setupLbl) {
-        setupLbl.innerText = setupMode === "write" ? "WRITE (Permanent)" : "READ (Button = Write)";
-        setupLbl.style.color = setupMode === "write" ? "rgb(255, 0, 0)" : "rgb(0, 255, 13)";
+        setupLbl.innerText = setupMode === "write" ? "WRITE" : "READ";
+        setupLbl.style.color = setupMode === "write" ? "#C62828" : "#2E7D32";
       }
       if (lbl) {
         lbl.innerText = "MODE: " + currentMode.toUpperCase() + (hwPressed ? " (BUTTON)" : "");
@@ -91,7 +91,55 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
       return "250 G";
     }
 
-      async function lookupSpoolmanFallback(matId, colorHex, msgEl) {
+    async function saveSpoolmanEntryToEspDb(matId, vendor, fName, fil) {
+      if (!jsonDb) return;
+      try {
+        const dbObj = JSON.parse(jsonDb);
+        if (!dbObj.result || !Array.isArray(dbObj.result.list)) return;
+        // Prüfen, ob ID inzwischen doch schon existiert
+        if (dbObj.result.list.some(x => x && x.base && String(x.base.id) === matId)) return;
+
+        const matType = fil.material || "PLA";
+        const dia = fil.diameter ? String(fil.diameter) : "1.75";
+        const nTemp = fil.settings_extruder_temp ? String(fil.settings_extruder_temp) : "210";
+        const bTemp = fil.settings_bed_temp ? String(fil.settings_bed_temp) : "55";
+        const dens = fil.density ? String(fil.density) : "1.24";
+
+        dbObj.result.list.push({
+          base: {
+            id: matId,
+            brand: vendor,
+            name: fName,
+            meterialType: matType,
+            diameter: dia
+          },
+          kvParam: {
+            nozzle_temperature: nTemp,
+            hot_plate_temp: bTemp,
+            filament_density: dens
+          }
+        });
+
+        const updatedJson = JSON.stringify(dbObj);
+        jsonDb = updatedJson;
+        loadVendors();
+        document.getElementById("materialBrand").value = vendor;
+        change_types();
+        document.getElementById("materialType").value = matId;
+
+        // Offline-Display-Liste (/idmap.txt) sofort aktualisieren
+        pushIdMapToEsp(updatedJson);
+
+        // Komprimierte Datenbank (/matdb.gz) lautlos auf dem ESP32 speichern
+        const compressed = await compress(new TextEncoder().encode(updatedJson));
+        const formData = new FormData();
+        formData.append('sync', '1');
+        formData.append('dbfile', new Blob([new Uint8Array(compressed)], { type: 'application/octet-stream' }), 'material_database.json');
+        await fetch('/updatedb.html', { method: 'POST', body: formData });
+      } catch (e) {}
+    }
+
+    async function lookupSpoolmanFallback(matId, colorHex, msgEl) {
       const smHost = document.getElementById("spoolman_host").value.trim();
       if (!smHost) return;
       try {
@@ -108,7 +156,7 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
           if (m && m[1] === matId) {
             best = sp;
             const spHex = ((fil.color_hex || "") + "").trim().replace(/^#/, "").toUpperCase();
-            if (spHex === targetHex) break; // Perfekter Treffer (ID + Farbe)
+            if (spHex === targetHex) break;
           }
         }
         if (best) {
@@ -124,9 +172,10 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
           brandSel.value = vendor;
           document.getElementById("types").innerHTML = "<select name=\"materialType\" id=\"materialType\"><option value=\"" + matId + "\">" + fName + "</option></select>";
           const rem = Math.round(best.remaining_weight || 0);
-          msgEl.innerHTML = "<label class=\"msg\" style=\"color:#2E7D32;\">Spoolman #" + best.id + ": " + vendor + " - " + fName + " (" + rem + "g)</label>";
+          msgEl.innerHTML = "<label class=\"msg\" style=\"color:#2E7D32;\">Spoolman #" + best.id + ": " + vendor + " - " + fName + " (" + rem + "g) [Saved to DB]</label>";
           syncDisplayToEsp(vendor, fName + " (" + matId + ")", document.getElementById("materialWeight").value, colorHex, "Spoolman #" + best.id);
-          }
+          await saveSpoolmanEntryToEspDb(matId, vendor, fName, fil);
+        }
       } catch (e) {}
     }
 
@@ -195,6 +244,17 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
             if (st.setupMode) setupMode = st.setupMode;
             if (st.mode) currentMode = st.mode;
             updateModeUI();
+            const batEl = document.getElementById("batLabel");
+            if (batEl) {
+              if (typeof st.bat === "number" && st.bat >= 0) {
+                batEl.style.display = "inline-block";
+                batEl.innerText = "🔋 " + st.bat + "%";
+                batEl.style.color = st.bat <= 15 ? "#C62828" : (st.bat <= 30 ? "#EF6C00" : "#1B5E20");
+              } else {
+                batEl.style.display = "none";
+              }
+            }
+
             if (lastReadSeq === -1) {
               lastReadSeq = st.seq || 0;
             } else if ((st.seq || 0) !== lastReadSeq) {
@@ -440,14 +500,32 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
       }
       if (listEl.innerHTML === "") listEl.innerHTML = "<div class=\"sm-item\">No matching spools</div>";
     }
-    function applySpoolman(idx) {
+        function applySpoolman(idx) {
       const sp = smSpools[idx]; if (!sp) return;
       const brandSel = document.getElementById("materialBrand"); let matched = false;
-      if (jsonDb) {
+      if (jsonDb && sp.crealityDbId) {
         const list = JSON.parse(jsonDb).result.list || [];
-        if (sp.crealityDbId) {
-          for (const item of list) { if (item && item.base && String(item.base.id) === sp.crealityDbId) { brandSel.value = item.base.brand; change_types(); document.getElementById("materialType").value = String(item.base.id); matched = true; break; } }
+        for (const item of list) {
+          if (item && item.base && String(item.base.id) === sp.crealityDbId) {
+            brandSel.value = item.base.brand;
+            change_types();
+            document.getElementById("materialType").value = String(item.base.id);
+            matched = true;
+            break;
+          }
         }
+      }
+      if (!matched && sp.crealityDbId) {
+        // Neue ID aus Spoolman direkt übernehmen & in ESP32-DB speichern
+        if (!Array.from(brandSel.options).some(o => o.value === sp.vendor)) {
+          const opt = document.createElement("option");
+          opt.value = sp.vendor; opt.text = sp.vendor;
+          brandSel.add(opt);
+        }
+        brandSel.value = sp.vendor;
+        document.getElementById("types").innerHTML = "<select name=\"materialType\" id=\"materialType\"><option value=\"" + sp.crealityDbId + "\">" + sp.filamentName + "</option></select>";
+        saveSpoolmanEntryToEspDb(sp.crealityDbId, sp.vendor, sp.filamentName, { material: sp.material });
+        matched = true;
       }
       if (!matched) {
         let targetBrand = "Generic";
@@ -542,8 +620,14 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
     function loadUpdate() { document.getElementById("uDialog").showModal(); document.activeElement.blur(); }
     function loadDbUpdate() {
       document.getElementById("dDialog").showModal(); document.activeElement.blur();
-      document.getElementById("pupload").style.display = document.getElementById("printer_host").value.length > 0 ? "block" : "none";
+      const hasPrinter = document.getElementById("printer_host").value.trim().length > 0;
+      const hasSpoolman = document.getElementById("spoolman_host").value.trim().length > 0;
+      const pBtn = document.getElementById("pupload");
+      pBtn.style.display = hasPrinter ? "block" : "none";
+      pBtn.value = hasSpoolman ? "Update From Printer (+ Spoolman)" : "Update From Printer";
+      document.getElementById("supload").style.display = hasSpoolman ? "block" : "none";
       document.getElementById("dupload").style.display = "none";
+      document.getElementById("rbupload").style.display = "block";
       document.getElementById("dselfile").innerHTML = "";
       document.getElementById("dstatus").innerHTML = "";
       document.getElementById("dbtnsel").style.display = "block";
@@ -646,23 +730,79 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
         xhr.send();
       });
     }
-    const uploadDbFromPrinter = async () => {
+        async function mergeSpoolmanIntoDbString(baseJsonStr) {
+      const smHost = document.getElementById("spoolman_host").value.trim();
+      if (!smHost) return { json: baseJsonStr, added: 0 };
+      try {
+        const res = await fetch("/spoolman");
+        if (!res.ok) return { json: baseJsonStr, added: 0 };
+        const arr = await res.json();
+        const dbObj = JSON.parse(baseJsonStr);
+        if (!dbObj.result || !Array.isArray(dbObj.result.list)) return { json: baseJsonStr, added: 0 };
+
+        let added = 0;
+        for (const sp of arr) {
+          if (sp.archived === true) continue;
+          const fil = sp.filament || {};
+          const com = (sp.comment || "") + " " + (fil.comment || "");
+          const m = com.match(/(?:Creality\s*DB\s*ID|id)\s*[:=#]\s*(\d{5})/i);
+          if (!m) continue;
+          const matId = m[1];
+          if (dbObj.result.list.some(x => x && x.base && String(x.base.id) === matId)) continue;
+
+          const vendor = (fil.vendor && fil.vendor.name) ? fil.vendor.name : "Generic";
+          const fName = fil.name || fil.material || ("ID " + matId);
+          dbObj.result.list.push({
+            base: {
+              id: matId,
+              brand: vendor,
+              name: fName,
+              meterialType: fil.material || "PLA",
+              diameter: fil.diameter ? String(fil.diameter) : "1.75"
+            },
+            kvParam: {
+              nozzle_temperature: fil.settings_extruder_temp ? String(fil.settings_extruder_temp) : "210",
+              hot_plate_temp: fil.settings_bed_temp ? String(fil.settings_bed_temp) : "55",
+              filament_density: fil.density ? String(fil.density) : "1.24"
+            }
+          });
+          added++;
+        }
+        return { json: JSON.stringify(dbObj), added: added };
+      } catch (e) {
+        return { json: baseJsonStr, added: 0 };
+      }
+    }
+          const uploadDbFromPrinter = async () => {
       const res = await downloadDb();
       if (res.length > 0) {
         document.getElementById("dupload").style.display = "none";
         document.getElementById("dbtnsel").style.display = "none";
         document.getElementById("pupload").style.display = "none";
-        document.getElementById("dstatus").innerHTML = "<br><progress max='100' value='0'>0%</progress><br><br>Uploading database file";
+        document.getElementById("supload").style.display = "none";
+        document.getElementById("rbupload").style.display = "none";
+        document.getElementById("dstatus").innerHTML = "<div id='loader'></div><br>Merging Printer & Spoolman DB...";
+
+        const merged = await mergeSpoolmanIntoDbString(res);
+        pushIdMapToEsp(merged.json);
+
         var xhr = new XMLHttpRequest();
         xhr.onreadystatechange = function () {
           if (this.readyState === XMLHttpRequest.DONE) {
-            if (this.status === 200) { document.getElementById("dstatus").innerHTML = this.responseText; }
-            else { document.getElementById("pupload").style.display = "block"; document.getElementById("dstatus").innerHTML = "<font color='#df3840'>HTTP Error</font>"; }
-            setTimeout(redirect, 8000);
+            if (this.status === 200) {
+              localStorage.removeItem("lastSyncedDbSig");
+              document.getElementById("dstatus").innerHTML = "Printer DB updated (+" + merged.added + " from Spoolman)!";
+              setTimeout(redirect, 1500);
+            } else {
+              document.getElementById("pupload").style.display = "block";
+              document.getElementById("supload").style.display = document.getElementById("spoolman_host").value.length > 0 ? "block" : "none";
+              document.getElementById("rbupload").style.display = "block";
+              document.getElementById("dstatus").innerHTML = "<font color='#df3840'>HTTP Error</font>";
+            }
           }
         };
         xhr.open("POST", "/updatedb.html", true);
-        Promise.resolve(new TextEncoder().encode(res)).then(v => compress(v)).then(v => {
+        Promise.resolve(new TextEncoder().encode(merged.json)).then(v => compress(v)).then(v => {
           var formData = new FormData();
           formData.append('dbfile', new Blob([new Uint8Array(v)], { type: 'application/octet-stream' }), 'material_database.json');
           xhr.send(formData);
@@ -671,6 +811,7 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
         document.getElementById("dstatus").innerHTML = "<font color='#df3840'>Error downloading file from printer</font>";
       }
     };
+
     async function autoSyncPrinterDb() {
       const pHost = document.getElementById("printer_host").value.trim();
       if (!pHost) return;
@@ -680,26 +821,75 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
         const newVer = JSON.parse(res).result.version;
         const sig = newVer + "_" + res.length;
         if (localStorage.getItem("lastSyncedDbSig") === sig) return;
-        if (jsonDb && res.length === jsonDb.length && newVer === dbVersion) {
-          localStorage.setItem("lastSyncedDbSig", sig);
-          return;
-        }
-        const compressed = await compress(new TextEncoder().encode(res));
+
+        const merged = await mergeSpoolmanIntoDbString(res);
+        const compressed = await compress(new TextEncoder().encode(merged.json));
         const formData = new FormData();
         formData.append('sync', '1');
         formData.append('dbfile', new Blob([new Uint8Array(compressed)], { type: 'application/octet-stream' }), 'material_database.json');
         const upRes = await fetch('/updatedb.html', { method: 'POST', body: formData });
         if (upRes.ok) {
           localStorage.setItem("lastSyncedDbSig", sig);
-          jsonDb = res;
+          jsonDb = merged.json;
           dbVersion = newVer;
           loadVendors();
           loadCache();
-          document.getElementById("message").innerHTML = "<label class=\"msg\" style=\"color:#2E7D32;\">Printer DB synced (v" + newVer + ")</label>";
+          pushIdMapToEsp(merged.json);
+          document.getElementById("message").innerHTML = "<label class=\"msg\" style=\"color:#2E7D32;\">Printer + Spoolman DB synced (v" + newVer + ", +" + merged.added + ")</label>";
           setTimeout(() => { document.getElementById("message").innerHTML = "<label class=\"msg\">&nbsp;</label>"; }, 4000);
         }
       } catch (e) {}
     }
+
+    function resetDb() {
+      document.getElementById("dupload").style.display = "none";
+      document.getElementById("dbtnsel").style.display = "none";
+      document.getElementById("pupload").style.display = "none";
+      document.getElementById("rbupload").style.display = "none";
+      document.getElementById("dstatus").innerHTML = "<div id='loader'></div><br>Resetting database...";
+      var xhr = new XMLHttpRequest();
+      xhr.onreadystatechange = function () {
+        if (this.readyState === XMLHttpRequest.DONE) {
+          if (this.status === 200) {
+            localStorage.removeItem("lastSyncedDbSig");
+            localStorage.removeItem("lastIdMapSig");
+            document.getElementById("dstatus").innerHTML = this.responseText;
+            setTimeout(redirect, 1500);
+          } else {
+            document.getElementById("dstatus").innerHTML = "<font color='#df3840'>HTTP Error</font>";
+          }
+        }
+      };
+      xhr.open("POST", "/resetdb", true);
+      xhr.send();
+    }
+    
+      const uploadDbFromSpoolman = async () => {
+      document.getElementById("dupload").style.display = "none";
+      document.getElementById("dbtnsel").style.display = "none";
+      document.getElementById("pupload").style.display = "none";
+      document.getElementById("supload").style.display = "none";
+      document.getElementById("rbupload").style.display = "none";
+      document.getElementById("dstatus").innerHTML = "<div id='loader'></div><br>Syncing from Spoolman...";
+      try {
+        const merged = await mergeSpoolmanIntoDbString(jsonDb);
+        pushIdMapToEsp(merged.json);
+        const compressed = await compress(new TextEncoder().encode(merged.json));
+        const formData = new FormData();
+        formData.append('sync', '1');
+        formData.append('dbfile', new Blob([new Uint8Array(compressed)], { type: 'application/octet-stream' }), 'material_database.json');
+        const upRes = await fetch('/updatedb.html', { method: 'POST', body: formData });
+        if (!upRes.ok) throw new Error("Save failed");
+
+        document.getElementById("dstatus").innerHTML = "Spoolman sync complete (" + merged.added + " new item(s) added)!";
+        setTimeout(redirect, 1500);
+      } catch (e) {
+        document.getElementById("supload").style.display = "block";
+        document.getElementById("rbupload").style.display = "block";
+        document.getElementById("dstatus").innerHTML = "<font color='#df3840'>Error syncing from Spoolman</font>";
+      }
+    };
+
     function redirect() { window.location.href = "/"; }
     window.addEventListener("DOMContentLoaded", function () {
       loadDb();
@@ -723,6 +913,7 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
           <td colspan="2" style="text-align:center;">
             <div class="mode-bar">
               <span id="modeLabel" style="color:#2E7D32;">MODE: READ</span>
+              <span id="batLabel" style="display:none; font-size:14px; padding:2px 8px; border-radius:12px; background:#b8c2cc; color:#000;"></span>
             </div>
           </td>
         </tr>
@@ -768,8 +959,15 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
       <div class="main">
         <table style="width:92%; max-width:400px;">
           <tr>
-            <td><br><label style="display:block; text-align:left;">Add to Spoolman</label></td>
-            <td><br><label style="display:block; text-align:right;"><svg xmlns="http://w3.org" height="32px" viewBox="0 0 24 24" width="32px" onClick="document.getElementById('smAddDialog').close();"><path d="M0 0h24v24H0z" fill="none"/><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg></label></td>
+            <td style="vertical-align:bottom;"><label style="display:block; text-align:left;">Add to Spoolman</label></td>
+            <td>
+              <div style="display:flex; justify-content:flex-end; padding-top:8px;">
+                <div onClick="document.getElementById('smAddDialog').close();" title="Zurück zur Hauptseite" style="cursor:pointer; text-align:center; color:#0047AB;">
+                  <svg xmlns="http://w3.org" height="28px" viewBox="0 0 24 24" width="28px"><path d="M0 0h24v24H0z" fill="none"/><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+                  <div style="font-size:11px; margin-top:-4px;">Home</div>
+                </div>
+              </div>
+            </td>
           </tr>
           <tr><td><b>Vendor:</b></td><td id="smAddVendor"></td></tr>
           <tr><td><b>Type:</b></td><td id="smAddType"></td></tr>
@@ -803,13 +1001,30 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
       <div class="main">
         <table>
           <tr>
-            <td></td>
-            <td>
-              <br><label style="display:block;text-align:right;">
-                <svg xmlns="http://w3.org" height="32px" viewBox="0 0 24 24" width="32px" onClick="loadDbUpdate();"><path d="M4,7v2c0,0.55-0.45,1-1,1H2v4h1c0.55,0,1,0.45,1,1v2c0,1.65,1.35,3,3,3h3v-2H7c-0.55,0-1-0.45-1-1v-2c0-1.3-0.84-2.42-2-2.83v-0.34C5.16,11.42,6,10.3,6,9V7c0-0.55,0.45-1,1-1h3V4H7C5.35,4,4,5.35,4,7z"/><path d="M21,10c-0.55,0-1-0.45-1-1V7c0-1.65-1.35-3-3-3h-3v2h3c0.55,0,1,0.45,1,1v2c0,1.3,0.84,2.42,2,2.83v0.34c-1.16,0.41-2,1.52-2,2.83v2c0,0.55-0.45,1-1,1h-3v2h3c1.65,0,3-1.35,3-3v-2c0-0.55,0.45-1,1-1h1v-4H21z"/></svg>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
-                <svg xmlns="http://w3.org" height="32px" viewBox="0 0 24 24" width="32px" onClick="loadUpdate();"><path d="M14,2H6C4.9,2,4.01,2.9,4.01,4L4,20c0,1.1,0.89,2,1.99,2H18c1.1,0,2-0.9,2-2V8L14,2z M18,20H6V4h7v5h5V20z M8,15.01l1.41,1.41L11,14.84V19h2v-4.16l1.59,1.59L16,15.01L12.01,11L8,15.01z"/></svg>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
-                <svg xmlns="http://w3.org" height="32px" viewBox="0 0 24 24" width="32px" onClick="dialog.close();"><path d="M0 0h24v24H0z" fill="none"/><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
-              </label>
+            <td colspan="2">
+              <div style="display:flex; justify-content:space-between; align-items:center; padding-top:8px; gap:12px;">
+                <div class="mode-bar" style="padding:4px 10px; margin:0;" title="Standard-Modus sofort umschalten (ohne Neustart)">
+                  <label class="switch">
+                    <input type="checkbox" id="modeToggle" onchange="toggleMode()">
+                    <span class="slider"></span>
+                  </label>
+                  <span id="setupModeLabel" style="font-size:13px; color:#2E7D32;">READ</span>
+                </div>
+                <div style="display:flex; gap:18px;">
+                  <div onClick="loadDbUpdate();" title="Datenbank aktualisieren oder zurücksetzen" style="cursor:pointer; text-align:center; color:#0047AB;">
+                    <svg xmlns="http://w3.org" height="28px" viewBox="0 0 24 24" width="28px"><path d="M4,7v2c0,0.55-0.45,1-1,1H2v4h1c0.55,0,1,0.45,1,1v2c0,1.65,1.35,3,3,3h3v-2H7c-0.55,0-1-0.45-1-1v-2c0-1.3-0.84-2.42-2-2.83v-0.34C5.16,11.42,6,10.3,6,9V7c0-0.55,0.45-1,1-1h3V4H7C5.35,4,4,5.35,4,7z"/><path d="M21,10c-0.55,0-1-0.45-1-1V7c0-1.65-1.35-3-3-3h-3v2h3c0.55,0,1,0.45,1,1v2c0,1.3,0.84,2.42,2,2.83v0.34c-1.16,0.41-2,1.52-2,2.83v2c0,0.55-0.45,1-1,1h-3v2h3c1.65,0,3-1.35,3-3v-2c0-0.55,0.45-1,1-1h1v-4H21z"/></svg>
+                    <div style="font-size:11px; margin-top:-4px;">Database</div>
+                  </div>
+                  <div onClick="loadUpdate();" title="Firmware-Update (.bin) hochladen" style="cursor:pointer; text-align:center; color:#0047AB;">
+                    <svg xmlns="http://w3.org" height="28px" viewBox="0 0 24 24" width="28px"><path d="M14,2H6C4.9,2,4.01,2.9,4.01,4L4,20c0,1.1,0.89,2,1.99,2H18c1.1,0,2-0.9,2-2V8L14,2z M18,20H6V4h7v5h5V20z M8,15.01l1.41,1.41L11,14.84V19h2v-4.16l1.59,1.59L16,15.01L12.01,11L8,15.01z"/></svg>
+                    <div style="font-size:11px; margin-top:-4px;">Firmware</div>
+                  </div>
+                  <div onClick="dialog.close();" title="Zurück zur Hauptseite" style="cursor:pointer; text-align:center; color:#0047AB;">
+                    <svg xmlns="http://w3.org" height="28px" viewBox="0 0 24 24" width="28px"><path d="M0 0h24v24H0z" fill="none"/><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+                    <div style="font-size:11px; margin-top:-4px;">Home</div>
+                  </div>
+                </div>
+              </div>
             </td>
           </tr>
           <tr><th colspan="2"><center>Access Point</center></th></tr>
@@ -823,16 +1038,6 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
           <tr><td>PRINTER HOST/IP:</td><td><input size="10" maxlength="64" type="text" id="printer_host" value="" autocomplete="off"></td></tr>
           <tr><th colspan="2"><center>Spoolman</center></th></tr>
           <tr><td>SPOOLMAN HOST/IP:</td><td><input size="10" maxlength="64" type="text" id="spoolman_host" placeholder="192.168.1.50:7912" value="" autocomplete="off"></td></tr>
-          <tr><th colspan="2"><center>RFID Mode</center></th></tr>
-          <tr>
-            <td>DEFAULT MODE:</td>
-            <td>
-              <div class="mode-bar">
-                <label class="switch"><input type="checkbox" id="modeToggle" onchange="toggleMode()"><span class="slider"></span></label>
-                <span id="setupModeLabel" style="color:rgb(0, 255, 13);">READ (Button = Write)</span>
-              </div>
-            </td>
-          </tr>
         </table>
         <br><input id="savecfg" type="submit" class="btn" value="Save" onClick="saveConf();">
       </div>
@@ -843,7 +1048,16 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
     <center>
       <div class="main">
         <table>
-          <tr><td><br><label style="display:block;text-align:right;"><svg xmlns="http://w3.org" height="32px" viewBox="0 0 24 24" width="32px" onClick="dialogu.close();"><path d="M0 0h24v24H0z" fill="none"/><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg></label></td></tr>
+          <tr>
+            <td>
+              <div style="display:flex; justify-content:flex-end; padding-top:8px;">
+                <div onClick="dialogu.close();" title="Zurück zu den Einstellungen" style="cursor:pointer; text-align:center; color:#0047AB;">
+                  <svg xmlns="http://w3.org" height="28px" viewBox="0 0 24 24" width="28px"><path d="M0 0h24v24H0z" fill="none"/><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+                  <div style="font-size:11px; margin-top:-4px;">Home</div>
+                </div>
+              </div>
+            </td>
+          </tr>
           <tr><th width="300"><center>Firmware Updater</center></th></tr>
           <tr>
             <td>
@@ -863,7 +1077,16 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
     <center>
       <div class="main">
         <table>
-          <tr><td><br><label style="display:block;text-align:right;"><svg xmlns="http://w3.org" height="32px" viewBox="0 0 24 24" width="32px" onClick="dialogd.close();"><path d="M0 0h24v24H0z" fill="none"/><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg></label></td></tr>
+          <tr>
+            <td>
+              <div style="display:flex; justify-content:flex-end; padding-top:8px;">
+                <div onClick="dialogd.close();" title="Zurück zu den Einstellungen" style="cursor:pointer; text-align:center; color:#0047AB;">
+                  <svg xmlns="http://w3.org" height="28px" viewBox="0 0 24 24" width="28px"><path d="M0 0h24v24H0z" fill="none"/><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+                  <div style="font-size:11px; margin-top:-4px;">Home</div>
+                </div>
+              </div>
+            </td>
+          </tr>
           <tr><th width="300"><center>Database Updater</center></th></tr>
           <tr>
             <td>
@@ -872,9 +1095,11 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
                 <p id="dselfile"></p>
                 <input id="dbfile" type="file" name="dbupdate" size="0" accept=".json" onChange="DbFileSelected();" style="width:0; height:0;">
                 <center>
-                  <p id="dstatus"></p>
+                                    <p id="dstatus"></p>
                   <input id="dupload" type="button" class="btn" value="Update Database" onClick="uploadDb();" style="display:none;">
                   <input id="pupload" type="button" class="btn" value="Update From Printer" onClick="uploadDbFromPrinter();" style="display:none;">
+                  <input id="supload" type="button" class="btn" style="background-color:#2E7D32;" value="Update From Spoolman" onClick="uploadDbFromSpoolman();" style="display:none;">
+                  <input id="rbupload" type="button" class="btn" style="background-color:#C62828;" value="Reset Database" onClick="resetDb();">
                 </center>
               </form>
             </td>
@@ -890,4 +1115,4 @@ static const char indexData[] PROGMEM = R"==(<!DOCTYPE html>
     const dialogd = document.getElementById("dDialog");
   </script>
 </body>
-</html>)==";
+</html>)html";
