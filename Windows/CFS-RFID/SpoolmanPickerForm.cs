@@ -72,7 +72,9 @@ namespace CFS_RFID
                         string com = (sp["comment"]?.ToString() ?? "") + " " + (fil?["comment"]?.ToString() ?? "");
                         var m = Regex.Match(com, @"(?:Creality\s*DB\s*ID|id)\s*[:=#]\s*(\d{5})", RegexOptions.IgnoreCase);
                         string hex = (fil?["color_hex"]?.ToString() ?? "FFFFFF").Trim().TrimStart('#').ToUpperInvariant();
-                        if (hex.Length != 6) hex = "FFFFFF";
+                        if (hex.Length >= 6) hex = hex.Substring(0, 6);
+                        else if (hex.Length == 3) hex = $"{hex[0]}{hex[0]}{hex[1]}{hex[1]}{hex[2]}{hex[2]}";
+                        else hex = "FFFFFF";
                         _all.Add(new SpoolmanItem {
                             Id = sp["id"]?.Value<int>() ?? 0,
                             Vendor = fil?["vendor"]?["name"]?.ToString() ?? "Generic",

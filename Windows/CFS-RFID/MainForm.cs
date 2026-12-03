@@ -917,7 +917,7 @@ namespace CFS_RFID
             toolTip.Hide(btnMenu);
         }
 
-                private void LblLoadSm_Click(object sender, EventArgs e)
+        private void LblLoadSm_Click(object sender, EventArgs e)
         {
             using (var pk = new SpoolmanPickerForm(Settings.GetSetting("SmHost", String.Empty), Settings.GetSetting("SmPort", 7912)))
             {
@@ -926,16 +926,55 @@ namespace CFS_RFID
                     var sp = pk.SelectedSpool;
                     MaterialColor = sp.ColorHex;
                     btnColor.BackColor = ColorTranslator.FromHtml("#" + MaterialColor);
-                    int vi = vendorName.FindStringExact(sp.Vendor); if (vi < 0) vi = vendorName.FindString(sp.Vendor); if (vi >= 0) vendorName.SelectedIndex = vi;
-                    int mi = materialName.FindStringExact(sp.FilamentName); if (mi < 0) mi = materialName.FindString(sp.FilamentName); if (mi < 0) mi = materialName.FindString(sp.Material); if (mi >= 0) materialName.SelectedIndex = mi;
+
+                    string targetVendor = sp.Vendor;
+                    string targetMat = sp.FilamentName;
+
+                    if (!string.IsNullOrEmpty(sp.CrealityDbId))
+                    {
+                        var dbMat = GetMaterialByID(sp.CrealityDbId);
+                        if (dbMat != null)
+                        {
+                            targetVendor = dbMat.FilamentVendor.Trim();
+                            targetMat = dbMat.FilamentName.Trim();
+                        }
+                    }
+
+                    int vi = vendorName.FindStringExact(targetVendor);
+                    if (vi < 0) vi = vendorName.FindString(targetVendor);
+                    if (vi < 0) vi = vendorName.FindStringExact("Generic");
+                    if (vi < 0) vi = vendorName.FindString("Generic");
+                    if (vi >= 0) vendorName.SelectedIndex = vi;
+
+                    int mi = materialName.FindStringExact(targetMat);
+                    if (mi < 0) mi = materialName.FindString(targetMat);
+                    if (mi < 0) mi = materialName.FindStringExact(sp.Material);
+                    if (mi < 0) mi = materialName.FindString(sp.Material);
+                    if (mi < 0 && !string.IsNullOrEmpty(sp.Material))
+                    {
+                        for (int idx = 0; idx < materialName.Items.Count; idx++)
+                        {
+                            if (materialName.Items[idx].ToString().IndexOf(sp.Material, StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                mi = idx;
+                                break;
+                            }
+                        }
+                    }
+                    if (mi >= 0) materialName.SelectedIndex = mi;
+
                     if (!string.IsNullOrEmpty(sp.CrealityDbId)) MaterialID = sp.CrealityDbId;
+
                     double w = sp.InitialWeight > 0 ? sp.InitialWeight : sp.RemainingWeight;
                     string wl = w >= 900 ? "1 KG" : (w >= 650 ? "750 G" : (w >= 400 ? "500 G" : "250 G"));
-                    int wi = materialWeight.FindStringExact(wl); if (wi >= 0) materialWeight.SelectedIndex = wi;
+                    int wi = materialWeight.FindStringExact(wl);
+                    if (wi >= 0) materialWeight.SelectedIndex = wi;
+
                     Toast.Show(this, $"Loaded #{sp.Id}: {sp.Vendor} {sp.FilamentName} (#{sp.ColorHex})", Toast.LENGTH_SHORT);
                 }
             }
         }
+
         private void LblAdd_Click(object sender, EventArgs e)
         {
             using (SmDialog dialog = new SmDialog(vendorName.Text, materialName.Text, MaterialColor, GetMaterialIntWeight(MaterialWeight)))

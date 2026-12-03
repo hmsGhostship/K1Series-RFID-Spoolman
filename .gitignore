@@ -11,5 +11,6 @@ packages/
 .pioenvs/
 .piolibdeps/
 
-# Lokale VS Code Einstellungen
+# Lokale VS Code Einstellungen & Workspace
 .vscode/
+*.code-workspace
