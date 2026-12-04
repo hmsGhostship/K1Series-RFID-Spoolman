@@ -37,6 +37,24 @@
 #define TFT_RST     -1
 #define TFT_BL      27
 
+#define BL_BRIGHT       255     // Volle Helligkeit (0 - 255)
+#define BL_DIM          30      // Gedimmte Helligkeit im Leerlauf
+#define DIM_TIMEOUT_MS  30000   // Nach 30 Sekunden ohne Aktion dimmen
+
+unsigned long lastActivityMs = 0;
+bool isDisplayDimmed = false;
+bool btnWriteConsumed = false; // Sperrt WRITE nach erfolgreichem Schreiben bis zum Loslassen
+
+void wakeDisplay() {
+  lastActivityMs = millis();
+  if (isDisplayDimmed) {
+    isDisplayDimmed = false;
+    analogWrite(TFT_BL, BL_BRIGHT);
+  }
+}
+
+
+
 Adafruit_PN532 nfc(PN532_IRQ, PN532_RESET);
 SPIClass hspi(HSPI);
 Adafruit_ST7789 tft = Adafruit_ST7789(&hspi, TFT_CS, TFT_DC, TFT_RST);
@@ -67,9 +85,11 @@ String WIFI_PASS = "";
 String WIFI_HOSTNAME = "k2.local";
 String PRINTER_HOSTNAME = "";
 String SPOOLMAN_HOST = "";
+String SPOOLMAN_PORT = "";
 bool encrypted = false;
 
 bool readMode = true; // Standard im Setup: READ
+bool eraseMode = false; // Einmaliger Tag-Löschmodus (Werkszustand)
 int lastHwState = HIGH;
 String lastReadData = "";
 String lastReadStatus = "";
@@ -103,23 +123,33 @@ void saveConfig() {
                "\r\nWIFI_HOST=" + WIFI_HOSTNAME +
                "\r\nPRINTER_HOST=" + PRINTER_HOSTNAME +
                "\r\nSPOOLMAN_HOST=" + SPOOLMAN_HOST +
+               "\r\nSPOOLMAN_HOST=" + SPOOLMAN_HOST +
+               "\r\nSPOOLMAN_PORT=" + SPOOLMAN_PORT +
                "\r\nMODE=" + String(readMode ? "read" : "write") + "\r\n");
     file.close();
   }
 }
 
 bool isWriteActive() {
-  return (!readMode) || (digitalRead(MODE_PIN) == LOW);
+  if (lastHwState == LOW && !btnWriteConsumed) return true;
+  return !readMode;
 }
 
 void updateHwSwitch() {
-  int hwState = digitalRead(MODE_PIN);
-  if (hwState != lastHwState) {
-    lastHwState = hwState;
-    bool activeWrite = isWriteActive();
-    updateDisplay();
-    beepMode(!activeWrite);
-    Serial.printf("Taster: %s (Aktiver Modus: %s)\n", hwState == LOW ? "GEDRUECKT" : "LOSGELASSEN", activeWrite ? "SCHREIBEN" : "LESEN");
+  int curState = digitalRead(MODE_PIN);
+  if (curState != lastHwState) {
+    delay(20); // Entprellen
+    curState = digitalRead(MODE_PIN);
+    if (curState != lastHwState) {
+      lastHwState = curState;
+      if (lastHwState == HIGH) {
+        btnWriteConsumed = false; // Taster losgelassen -> Sperre wieder freigeben
+      }
+      Serial.println(lastHwState == LOW
+        ? "Taster: GEDRUECKT (Aktiver Modus: SCHREIBEN)"
+        : "Taster: LOSGELASSEN (Aktiver Modus: LESEN)");
+      updateDisplay();
+    }
   }
 }
 
@@ -171,29 +201,184 @@ String extractJsonField(const String &chunk, const String &key) {
   return chunk.substring(q1 + 1, q2);
 }
 
-void lookupMaterialInDb(const String &matId) {
-  dispBrand = "Unknown";
-  dispType  = "ID: " + matId;
+String extractJsonStringField(const String &src, const String &key, int searchFrom = 0) {
+  int kPos = src.indexOf("\"" + key + "\"", searchFrom);
+  if (kPos < 0) return "";
+  int colon = src.indexOf(':', kPos + key.length() + 2);
+  if (colon < 0) return "";
+  int q1 = src.indexOf('"', colon + 1);
+  if (q1 < 0) return "";
+  int q2 = src.indexOf('"', q1 + 1);
+  while (q2 > 0 && src.charAt(q2 - 1) == '\\') {
+    q2 = src.indexOf('"', q2 + 1);
+  }
+  if (q2 <= q1) return "";
+  return src.substring(q1 + 1, q2);
+}
+String getSpoolmanBaseUrl() {
+  String host = SPOOLMAN_HOST;
+  host.trim();
+  if (host.startsWith("http://")) host = host.substring(7);
+  if (host.startsWith("https://")) host = host.substring(8);
+  while (host.endsWith("/")) host.remove(host.length() - 1);
+  if (host.indexOf(':') < 0) {
+    String port = SPOOLMAN_PORT;
+    port.trim();
+    if (port.length() == 0) port = "7912";
+    host += ":" + port;
+  }
+  return "http://" + host;
+}
 
-  if (!LittleFS.exists("/idmap.txt")) return;
-  File f = LittleFS.open("/idmap.txt", "r");
-  if (!f) return;
-
-  String prefix = matId + "|";
-  while (f.available()) {
-    String line = f.readStringUntil('\n');
-    line.trim();
-    if (line.startsWith(prefix)) {
-      int sep1 = line.indexOf('|');
-      int sep2 = line.indexOf('|', sep1 + 1);
-      if (sep1 != -1 && sep2 != -1) {
-        dispBrand = line.substring(sep1 + 1, sep2);
-        dispType  = line.substring(sep2 + 1) + " (" + matId + ")";
-      }
+float extractJsonNumberField(const String &src, const String &key, int searchFrom = 0) {
+  int kPos = src.indexOf("\"" + key + "\"", searchFrom);
+  if (kPos < 0) return -1.0f;
+  int colon = src.indexOf(':', kPos + key.length() + 2);
+  if (colon < 0) return -1.0f;
+  int p = colon + 1;
+  while (p < (int)src.length() && (src.charAt(p) == ' ' || src.charAt(p) == '"')) p++;
+  String numStr = "";
+  while (p < (int)src.length()) {
+    char c = src.charAt(p);
+    if ((c >= '0' && c <= '9') || c == '.' || c == '-') {
+      numStr += c;
+      p++;
+    } else {
       break;
     }
   }
-  f.close();
+  return numStr.length() > 0 ? numStr.toFloat() : -1.0f;
+}
+
+bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) {
+  if (WiFi.status() != WL_CONNECTED) return false;
+  if (SPOOLMAN_HOST.length() == 0) return false;
+
+  WiFiClient client;
+  HTTPClient http;
+  http.useHTTP10(true);
+  http.setTimeout(2500);
+  if (!http.begin(client, getSpoolmanBaseUrl() + "/api/v1/spool")) return false;
+  int code = http.GET();
+  if (code != 200) {
+    http.end();
+    return false;
+  }
+
+  WiFiClient *stream = http.getStreamPtr();
+  String win = "";
+  win.reserve(2400);
+  bool matched = false;
+  String foundBrand = "Generic";
+  String foundName  = "ID " + matId;
+  float foundRemG   = -1.0f;
+  String targetHex  = dispColor;
+  targetHex.toUpperCase();
+
+  auto checkWindow = [&]() {
+    int searchPos = 0;
+    while (true) {
+      int idPos = win.indexOf(matId, searchPos);
+      if (idPos < 0) break;
+      searchPos = idPos + 5;
+      String prefix = win.substring(max(0, idPos - 25), idPos);
+      prefix.toLowerCase();
+      if (prefix.indexOf("id") >= 0) {
+        int objStart = win.lastIndexOf("\"remaining_weight\"", idPos);
+        if (objStart < 0) objStart = max(0, idPos - 500);
+        float rem = extractJsonNumberField(win, "remaining_weight", objStart);
+        int filPos = win.indexOf("\"filament\"", objStart);
+        int basePos = (filPos >= 0) ? filPos : objStart;
+        String fName = extractJsonStringField(win, "name", basePos);
+        int venPos = win.indexOf("\"vendor\"", basePos);
+        String vName = (venPos >= 0) ? extractJsonStringField(win, "name", venPos) : "";
+        String cHex = extractJsonStringField(win, "color_hex", basePos);
+        cHex.replace("#", "");
+        cHex.toUpperCase();
+
+        if (!matched || (targetHex.length() == 6 && cHex == targetHex)) {
+          matched = true;
+          if (rem >= 0.0f) foundRemG = rem;
+          if (fName.length() > 0) foundName = fName;
+          if (vName.length() > 0) foundBrand = vName;
+          if (targetHex.length() == 6 && cHex == targetHex) return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  unsigned long startMs = millis();
+  while (http.connected() && (millis() - startMs < 4000)) {
+    while (stream->available()) {
+      win += (char)stream->read();
+      if (win.length() > 1900) {
+        if (win.indexOf(matId) >= 0) {
+          unsigned long extraMs = millis();
+          while (stream->available() && win.length() < 2350 && (millis() - extraMs < 250)) {
+            win += (char)stream->read();
+          }
+        }
+        if (checkWindow()) break;
+        win.remove(0, 700);
+      }
+    }
+    if (matched && targetHex.length() == 6) break;
+    if (!stream->available()) delay(5);
+  }
+  checkWindow();
+  http.end();
+
+  if (matched) {
+    if (updateNameFromSm) {
+      dispBrand = foundBrand;
+      dispType  = foundName + " (" + matId + ")";
+      File f = LittleFS.open("/idmap.txt", "a");
+      if (f) {
+        f.println(matId + "|" + foundBrand + "|" + foundName);
+        f.close();
+      }
+    }
+    if (foundRemG >= 0.0f) {
+      String baseSize = dispSize;
+      baseSize.replace(" ", "");
+      baseSize.toLowerCase();
+      dispSize = String((int)round(foundRemG)) + "g / " + baseSize;
+    }
+    Serial.println("Spoolman Live-Treffer: " + foundBrand + " - " + foundName + " (" + dispSize + ")");
+  }
+  return matched;
+}
+
+void lookupMaterialInDb(const String &matId) {
+  if (LittleFS.exists("/idmap.txt")) {
+    File f = LittleFS.open("/idmap.txt", "r");
+    if (f) {
+      String prefix = matId + "|";
+      while (f.available()) {
+        String line = f.readStringUntil('\n');
+        line.trim();
+        if (line.startsWith(prefix)) {
+          int sep1 = line.indexOf('|');
+          int sep2 = line.indexOf('|', sep1 + 1);
+          if (sep1 != -1 && sep2 != -1) {
+            dispBrand = line.substring(sep1 + 1, sep2);
+            dispType  = line.substring(sep2 + 1) + " (" + matId + ")";
+            f.close();
+            lookupSpoolmanDirectCpp(matId, false); // Restgewicht live aus Spoolman holen
+            return;
+          }
+        }
+      }
+      f.close();
+    }
+  }
+
+  // Nicht in /idmap.txt gefunden -> jetzt live bei Spoolman nachschlagen
+  if (!lookupSpoolmanDirectCpp(matId, true)) {
+    dispBrand = "Unknown";
+    dispType  = "ID: " + matId;
+  }
 }
 
 int getBatteryPercent() {
@@ -235,6 +420,18 @@ void printCenteredInBox(const String &txt, int boxX, int boxW, int y, const GFXf
   tft.print(txt);
 }
 
+unsigned long statusClearMs = 0;
+
+void flashStatusBanner(uint16_t flashCol) {
+  wakeDisplay();
+  if (DISPLAY_ROTATION == 1 || DISPLAY_ROTATION == 3) {
+    tft.fillRoundRect(10, 194, 300, 38, 6, flashCol);
+  } else {
+    tft.fillRoundRect(8, 272, 224, 40, 6, flashCol);
+  }
+  delay(120);
+}
+
 void updateDisplay() {
   uint16_t bgCol      = tft.color565(24, 28, 36);
   uint16_t cardCol    = tft.color565(38, 44, 56);
@@ -245,6 +442,7 @@ void updateDisplay() {
   bool writeAct       = isWriteActive();
   int batPct          = getBatteryPercent();
 
+  wakeDisplay();
   updateLed(writeAct);
   tft.fillScreen(bgCol);
 
@@ -263,13 +461,17 @@ void updateDisplay() {
   hexUpper.replace("#", "");
   hexUpper.toUpperCase();
   uint16_t spoolCol = hexTo565(dispColor);
-  uint16_t statusTextCol = (dispMsgColor == ST77XX_RED) ? tft.color565(255, 95, 95) : tft.color565(110, 231, 160);
-  uint16_t headerCol = writeAct ? writeBadge : readBadge;
+  bool isStatusErr = (dispMsgColor == ST77XX_RED);
+  bool isStatusOk  = (dispMsgColor == tft.color565(46, 125, 50));
+  uint16_t statusBgCol  = isStatusErr ? tft.color565(195, 35, 35) : (isStatusOk ? tft.color565(34, 139, 87) : cardCol);
+  uint16_t statusTxtCol = (isStatusErr || isStatusOk) ? ST77XX_WHITE : tft.color565(180, 192, 208);
+  uint16_t eraseBadge = tft.color565(230, 110, 0);
+  uint16_t headerCol  = eraseMode ? eraseBadge : (writeAct ? writeBadge : readBadge);
 
   if (DISPLAY_ROTATION == 1 || DISPLAY_ROTATION == 3) {
     // ================= QUERFORMAT (320 x 240) =================
     tft.fillRoundRect(10, 8, 300, 30, 8, headerCol);
-    String modeTxt = writeAct ? (lastHwState == LOW ? "WRITE (BTN)" : "WRITE MODE") : "READ MODE";
+    String modeTxt = eraseMode ? "ERASE TAG" : ((lastHwState == LOW && !btnWriteConsumed) ? "WRITE (BTN)" : (writeAct ? "WRITE MODE" : "READ MODE"));
     int hdrW = (batPct >= 0) ? 215 : 300;
     printCenteredInBox(modeTxt, 10, hdrW, 29, &FreeSansBold9pt7b, ST77XX_WHITE);
     if (batPct >= 0) drawBatteryIcon(274, 16, batPct);
@@ -305,11 +507,12 @@ void updateDisplay() {
     tft.drawRoundRect(232, 70, 68, 86, 6, ST77XX_WHITE);
     tft.setFont(&FreeSans9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(231, 180); tft.print("#" + hexUpper);
 
-    // STATUS UNTEN
-    tft.fillRoundRect(10, 194, 300, 38, 6, cardCol);
-    tft.drawRoundRect(10, 194, 300, 38, 6, borderCol);
-    String m = dispMsg.length() > 26 ? dispMsg.substring(0, 25) + ".." : dispMsg;
-    printCenteredInBox(m, 10, 300, 218, &FreeSansBold9pt7b, statusTextCol);
+    // 6. STATUS UNTEN (vollflächig farbig bei OK / Fehler)
+    tft.fillRoundRect(8, 272, 224, 40, 6, statusBgCol);
+    if (!isStatusErr && !isStatusOk) tft.drawRoundRect(8, 272, 224, 40, 6, borderCol);
+    String m = dispMsg.length() > 21 ? dispMsg.substring(0, 20) + ".." : dispMsg;
+    printCenteredInBox(m, 8, 224, 297, &FreeSansBold9pt7b, statusTxtCol);
+
 
   } else {
     // ================= HOCHFORMAT (240 x 320) - 1-Spalten-Design =================
@@ -355,10 +558,9 @@ void updateDisplay() {
     tft.fillRoundRect(8, 272, 224, 40, 6, cardCol);
     tft.drawRoundRect(8, 272, 224, 40, 6, borderCol);
     String m = dispMsg.length() > 21 ? dispMsg.substring(0, 20) + ".." : dispMsg;
-    printCenteredInBox(m, 8, 224, 297, &FreeSansBold9pt7b, statusTextCol);
+    printCenteredInBox(m, 8, 224, 297, &FreeSansBold9pt7b, statusTxtCol);
   }
 }
-
 
 void setup() {
   Serial.begin(115200);
@@ -369,7 +571,8 @@ void setup() {
   analogWrite(LED_R, 255);
   analogWrite(LED_G, 255);
   analogWrite(LED_B, 255);
-  digitalWrite(TFT_BL, HIGH); // Hintergrundbeleuchtung an
+  analogWrite(TFT_BL, BL_BRIGHT);
+  lastActivityMs = millis();
   hspi.begin(TFT_SCLK, -1, TFT_MOSI, TFT_CS);
   tft.init(240, 320);
   tft.setRotation(DISPLAY_ROTATION); // Querformat (1 oder 3 je nach Einbaurichtung)
@@ -475,69 +678,199 @@ void setup() {
 }
 
 void loop() {
-updateHwSwitch();
-webServer.handleClient();
+  // =========================================================================
+  // 1. TASTER, WEBSERVER & DISPLAY-TIMER (Auto-Dim / Status-Reset / Akku)
+  // =========================================================================
+  updateHwSwitch();
+  webServer.handleClient();
 
-static unsigned long lastBatCheck = 0;
-if (BAT_PIN >= 0 && millis() - lastBatCheck > 30000) {
-   lastBatCheck = millis();
-  updateDisplay();
-}
+  // Display nach 30s Inaktivität dimmen
+  if (!isDisplayDimmed && (millis() - lastActivityMs > DIM_TIMEOUT_MS)) {
+    isDisplayDimmed = true;
+    analogWrite(TFT_BL, BL_DIM);
+  }
 
-static unsigned long lastNfcCheck = 0;
-static unsigned long lastTagTime = 0;
-if (millis() - lastTagTime < 2000) {
-  return; // 2 Sekunden Cooldown nach einem Tag, aber Webserver läuft ungebremst weiter!
-}
-if (millis() - lastNfcCheck < 200) {
-  return;
-}
-lastNfcCheck = millis();
+  // Farbige Status-Badge nach 4s wieder neutral auf "Ready" setzen
+  if (statusClearMs > 0 && millis() > statusClearMs) {
+    statusClearMs = 0;
+    dispMsg = "Ready";
+    dispMsgColor = ST77XX_WHITE;
+    uint16_t cardCol   = tft.color565(38, 44, 56);
+    uint16_t borderCol = tft.color565(65, 75, 92);
+    uint16_t txtCol    = tft.color565(180, 192, 208);
+    if (DISPLAY_ROTATION == 1 || DISPLAY_ROTATION == 3) {
+      tft.fillRoundRect(10, 194, 300, 38, 6, cardCol);
+      tft.drawRoundRect(10, 194, 300, 38, 6, borderCol);
+      printCenteredInBox(dispMsg, 10, 300, 218, &FreeSansBold9pt7b, txtCol);
+    } else {
+      tft.fillRoundRect(8, 272, 224, 40, 6, cardCol);
+      tft.drawRoundRect(8, 272, 224, 40, 6, borderCol);
+      printCenteredInBox(dispMsg, 8, 224, 297, &FreeSansBold9pt7b, txtCol);
+    }
+  }
+
+  // Akku-Anzeige alle 30s prüfen (ohne Display aufzuwecken)
+  static unsigned long lastBatCheck = 0;
+  static int lastBatPct = -2;
+  if (BAT_PIN >= 0 && millis() - lastBatCheck > 30000) {
+    lastBatCheck = millis();
+    int curBat = getBatteryPercent();
+    if (curBat != lastBatPct) {
+      lastBatPct = curBat;
+      bool wasDim = isDisplayDimmed;
+      updateDisplay();
+      if (wasDim) {
+        isDisplayDimmed = true;
+        analogWrite(TFT_BL, BL_DIM);
+      }
+    }
+  }
+
+    // =========================================================================
+  // 2. NFC-TAG ERKENNUNG & AUTHENTIFIZIERUNG (schnelles Polling + Retry)
+  // =========================================================================
+  static unsigned long lastNfcCheck = 0;
+  static unsigned long lastTagTime = 0;
+  if (millis() - lastTagTime < 1500) {
+    return; // 1,5s Cooldown nach abgeschlossenem Vorgang
+  }
+  if (millis() - lastNfcCheck < 80) {
+    return; // Schnelleres 80ms-Polling reagiert sofort beim Annähern
+  }
+  lastNfcCheck = millis();
 
   uint8_t uid[7] = {0};
   uint8_t uidLength = 0;
-  if (!nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &uidLength, 50)) {
+  if (!nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &uidLength, 80)) {
     return;
   }
 
   if (uidLength != 4) {
     Serial.println("Unsupported card type");
     playTone(SPK_PIN, 400, 400);
-    delay(2000);
+    lastTagTime = millis();
     return;
   }
 
   encrypted = false;
   createKey(uid);
 
-  bool authOk = nfc.mifareclassic_AuthenticateBlock(uid, uidLength, 7, 0, key);
-  if (!authOk) {
-    if (!nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &uidLength, 100)) {
-      return;
+  // Authentifizierung mit 2 Versuchen (Standard-Key & Creality-Key)
+  bool authOk = false;
+  for (int attempt = 0; attempt < 2 && !authOk; attempt++) {
+    if (attempt > 0) {
+      nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &uidLength, 80);
     }
-    authOk = nfc.mifareclassic_AuthenticateBlock(uid, uidLength, 7, 0, ekey);
-    if (!authOk) {
-      Serial.println("Both keys failed");
-      if (!isWriteActive()) {
-        lastReadData = "";
-        lastReadStatus = "AUTH_FAIL";
-        readSeq++;
+    if (nfc.mifareclassic_AuthenticateBlock(uid, uidLength, 7, 0, key)) {
+      authOk = true;
+      encrypted = false;
+    } else {
+      if (nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &uidLength, 80) &&
+          nfc.mifareclassic_AuthenticateBlock(uid, uidLength, 7, 0, ekey)) {
+        authOk = true;
+        encrypted = true;
       }
-      playTone(SPK_PIN, 400, 150);
-      delay(300);
-      playTone(SPK_PIN, 400, 150);
-      delay(1500);
-      return;
     }
-    encrypted = true;
   }
 
+  static uint8_t authFailStreak = 0;
+  if (!authOk) {
+    authFailStreak++;
+    if (authFailStreak < 3) {
+      return; // Beim Annähern kurz abwarten, bis Tag ruhig auf der Antenne liegt
+    }
+    authFailStreak = 0;
+    Serial.println("Both keys failed");
     if (!isWriteActive()) {
+      lastReadData = "";
+      lastReadStatus = "AUTH_FAIL";
+      readSeq++;
+    }
+    playTone(SPK_PIN, 400, 150);
+    delay(200);
+    playTone(SPK_PIN, 400, 150);
+    lastTagTime = millis();
+    return;
+  }
+  authFailStreak = 0;
+
+  // =========================================================================
+  // 3. LESEMODUS (READ) MIT BLOCK-RETRY
+  // =========================================================================
+    if (eraseMode) {
+    uint8_t zeroBlk[16] = {0};
+    bool eraseOk = true;
+    for (uint8_t b = 4; b < 7; b++) {
+      bool blkOk = false;
+      for (int w = 0; w < 3; w++) {
+        if (nfc.mifareclassic_WriteDataBlock(b, zeroBlk)) {
+          blkOk = true;
+          break;
+        }
+        delay(12);
+      }
+      if (!blkOk) eraseOk = false;
+    }
+
+    // Sektor-Trailer (Block 7) wieder auf Standard-Key (FF FF FF FF FF FF) setzen
+    if (eraseOk && encrypted) {
+      uint8_t trailer[16];
+      if (nfc.mifareclassic_ReadDataBlock(7, trailer)) {
+        for (int i = 0; i < 6; i++) {
+          trailer[i] = 0xFF;
+          trailer[10 + i] = 0xFF;
+        }
+        bool trOk = false;
+        for (int w = 0; w < 3; w++) {
+          if (nfc.mifareclassic_WriteDataBlock(7, trailer)) {
+            trOk = true;
+            break;
+          }
+          delay(12);
+        }
+        if (!trOk) eraseOk = false;
+      } else {
+        eraseOk = false;
+      }
+    }
+
+    eraseMode = false;
+    readMode = true;
+    if (eraseOk) {
+      Serial.println("Tag erased & reset to factory key!");
+      dispBrand = "Empty Tag";
+      dispType  = "Factory Reset";
+      dispColor = "FFFFFF";
+      dispSize  = "-";
+      dispMsg   = "Tag Erased -> READ";
+      dispMsgColor = tft.color565(46, 125, 50);
+      statusClearMs = millis() + 4000;
+      flashStatusBanner(ST77XX_WHITE);
+      updateDisplay();
+      beepMode(false);
+    } else {
+      Serial.println("Tag erase FAILED!");
+      dispMsg   = "Erase FAILED!";
+      dispMsgColor = ST77XX_RED;
+      statusClearMs = millis() + 4000;
+      flashStatusBanner(ST77XX_WHITE);
+      updateDisplay();
+      playTone(SPK_PIN, 400, 350);
+    }
+  } else if (!isWriteActive()) {
     String tagStr = "";
     bool readOk = true;
     for (uint8_t blockID = 4; blockID < 7; blockID++) {
       uint8_t buffer[16];
-      if (!nfc.mifareclassic_ReadDataBlock(blockID, buffer)) {
+      bool blkOk = false;
+      for (int r = 0; r < 3; r++) { // Bis zu 3 Leseversuche pro Block
+        if (nfc.mifareclassic_ReadDataBlock(blockID, buffer)) {
+          blkOk = true;
+          break;
+        }
+        delay(10);
+      }
+      if (!blkOk) {
         readOk = false;
         break;
       }
@@ -558,15 +891,18 @@ lastNfcCheck = millis();
 
     if (readOk && tagStr.length() >= 28) {
       String matId = tagStr.substring(12, 17);
-      lookupMaterialInDb(matId);
       dispColor = tagStr.substring(18, 24);
       dispSize  = lenToWeightCpp(tagStr.substring(24, 28));
-      dispMsg   = "Read OK (ID: " + tagStr.substring(12, 17) + ")";
+      lookupMaterialInDb(matId);
+      spoolData = tagStr;
+      dispMsg   = "Read OK (" + matId + ")";
       dispMsgColor = tft.color565(46, 125, 50);
     } else {
-      dispMsg   = "Tag read failed";
+      dispMsg   = "Read FAILED!";
       dispMsgColor = ST77XX_RED;
     }
+    statusClearMs = millis() + 4000;
+    flashStatusBanner(ST77XX_WHITE);
     updateDisplay();
 
     if (readOk) {
@@ -574,33 +910,117 @@ lastNfcCheck = millis();
     } else {
       playTone(SPK_PIN, 400, 300);
     }
+
+  // =========================================================================
+  // 4. SCHREIBMODUS & VERIFIZIERUNG (WRITE) MIT BLOCK-RETRY
+  // =========================================================================
   } else {
     byte blockData[17];
     byte encData[16];
     int blockID = 4;
+    bool writeOk = true;
     for (unsigned int i = 0; i < spoolData.length(); i += 16) {
       spoolData.substring(i, i + 16).getBytes(blockData, 17);
       if (blockID >= 4 && blockID < 7) {
         aes.encrypt(1, blockData, encData);
-        nfc.mifareclassic_WriteDataBlock(blockID, encData);
+        bool blkWr = false;
+        for (int w = 0; w < 3; w++) { // Bis zu 3 Schreibversuche pro Block
+          if (nfc.mifareclassic_WriteDataBlock(blockID, encData)) {
+            blkWr = true;
+            break;
+          }
+          delay(12);
+        }
+        if (!blkWr) writeOk = false;
       }
       blockID++;
     }
-    if (!encrypted) {
+    if (writeOk && !encrypted) {
       uint8_t buffer[16];
       if (nfc.mifareclassic_ReadDataBlock(7, buffer)) {
         for (int i = 0; i < 6; i++) {
           buffer[i] = ekey[i];
           buffer[10 + i] = ekey[i];
         }
-        nfc.mifareclassic_WriteDataBlock(7, buffer);
+        bool trWr = false;
+        for (int w = 0; w < 3; w++) {
+          if (nfc.mifareclassic_WriteDataBlock(7, buffer)) {
+            trWr = true;
+            break;
+          }
+          delay(12);
+        }
+        if (!trWr) writeOk = false;
+      } else {
+        writeOk = false;
       }
     }
-    Serial.println("Card processed successfully");
-    dispMsg = "Tag written OK!";
-    dispMsgColor = tft.color565(46, 125, 50);
-    updateDisplay();
-    beepMode(false);
+
+    // Direktes Gegenlesen & Verifizieren
+    bool verifyOk = false;
+    if (writeOk) {
+      nfc.SAMConfig();
+      delay(25);
+      if (nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &uidLength, 200) &&
+          nfc.mifareclassic_AuthenticateBlock(uid, uidLength, 7, 0, ekey)) {
+        String verifyStr = "";
+        bool readBackOk = true;
+        for (uint8_t b = 4; b < 6; b++) {
+          uint8_t rBuf[16];
+          bool blkOk = false;
+          for (int r = 0; r < 3; r++) {
+            delay(10);
+            if (nfc.mifareclassic_ReadDataBlock(b, rBuf)) {
+              blkOk = true;
+              break;
+            }
+          }
+          if (!blkOk) {
+            readBackOk = false;
+            Serial.println("Verify read block failed: " + String(b));
+            break;
+          }
+          byte decData[16];
+          aes.decrypt(1, rBuf, decData);
+          for (int i = 0; i < 16; i++) {
+            if (decData[i] >= 32 && decData[i] <= 126) verifyStr += (char)decData[i];
+          }
+        }
+
+        String expected = spoolData.substring(0, min((unsigned int)28, spoolData.length()));
+        if (readBackOk && verifyStr.startsWith(expected)) {
+          verifyOk = true;
+        } else {
+          Serial.println("Verify mismatch! Expected: " + expected + " | Got: " + verifyStr);
+        }
+      } else {
+        Serial.println("Verify re-auth failed!");
+      }
+    } else {
+      Serial.println("Initial write failed!");
+    }
+
+    if (verifyOk) {
+      Serial.println("Tag written & verified OK!");
+      readMode = true;
+      if (lastHwState == LOW) {
+        btnWriteConsumed = true;
+      }
+      dispMsg = "Written -> READ";
+      dispMsgColor = tft.color565(46, 125, 50);
+      statusClearMs = millis() + 4000;
+      flashStatusBanner(ST77XX_WHITE);
+      updateDisplay();
+      beepMode(false);
+    } else {
+      Serial.println("Tag write/verify FAILED!");
+      dispMsg = "Write FAILED!";
+      dispMsgColor = ST77XX_RED;
+      statusClearMs = millis() + 4000;
+      flashStatusBanner(ST77XX_WHITE);
+      updateDisplay();
+      playTone(SPK_PIN, 400, 350);
+    }
   }
 
   lastTagTime = millis();
@@ -638,7 +1058,8 @@ void handleModeGet() {
   updateHwSwitch();
   bool activeWrite = isWriteActive();
   int batPct = getBatteryPercent();
-  String json = "{\"mode\":\"" + String(activeWrite ? "write" : "read") + "\",";
+  String curModeStr = eraseMode ? "erase" : (activeWrite ? "write" : "read");
+  String json = "{\"mode\":\"" + curModeStr + "\",";
   json += "\"setupMode\":\"" + String(readMode ? "read" : "write") + "\",";
   json += "\"hwPressed\":" + String(lastHwState == LOW ? "true" : "false") + ",";
   json += "\"bat\":" + String(batPct) + ",";
@@ -648,10 +1069,20 @@ void handleModeGet() {
   webServer.send(200, "application/json", json);
 }
 
-
 void handleModePost() {
   if (webServer.hasArg("mode")) {
-    readMode = (webServer.arg("mode") == "read");
+    String m = webServer.arg("mode");
+    if (m == "erase") {
+      eraseMode = true;
+      readMode = true;
+      updateDisplay();
+      beepMode(false);
+      Serial.println("Einmal-Modus aktiviert: TAG LOESCHEN (ERASE)");
+      webServer.send(200, "text/plain", "erase");
+      return;
+    }
+    eraseMode = false;
+    readMode = (m == "read");
     saveConfig();
     updateDisplay();
     beepMode(!isWriteActive());
@@ -671,7 +1102,7 @@ void handle404() {
 }
 
 void handleConfig() {
-  String htmStr = AP_SSID + "|-|" + WIFI_SSID + "|-|" + WIFI_HOSTNAME + "|-|" + PRINTER_HOSTNAME + "|-|" + SPOOLMAN_HOST;
+  String htmStr = AP_SSID + "|-|" + WIFI_SSID + "|-|" + WIFI_HOSTNAME + "|-|" + PRINTER_HOSTNAME + "|-|" + SPOOLMAN_HOST + "|-|" + SPOOLMAN_PORT;
   webServer.setContentLength(htmStr.length());
   webServer.send(200, "text/plain", htmStr);
 }
@@ -687,6 +1118,7 @@ void handleConfigP() {
     if (webServer.hasArg("spoolman_host")) {
       SPOOLMAN_HOST = webServer.arg("spoolman_host");
       SPOOLMAN_HOST.trim();
+    if (webServer.hasArg("spoolman_port")) { SPOOLMAN_PORT = webServer.arg("spoolman_port"); SPOOLMAN_PORT.trim(); }
     }
     saveConfig();
     String htmStr = "OK";
@@ -704,11 +1136,7 @@ void handleSpoolman() {
     webServer.send(400, "application/json", "{\"error\":\"Spoolman host not configured\"}");
     return;
   }
-  String baseUrl = SPOOLMAN_HOST;
-  if (!baseUrl.startsWith("http://") && !baseUrl.startsWith("https://")) baseUrl = "http://" + baseUrl;
-  int schemeEnd = baseUrl.indexOf("://") + 3;
-  if (baseUrl.indexOf(":", schemeEnd) == -1 && baseUrl.indexOf("/", schemeEnd) == -1) baseUrl += ":7912";
-  while (baseUrl.endsWith("/")) baseUrl.remove(baseUrl.length() - 1);
+  String baseUrl = getSpoolmanBaseUrl();
 
   HTTPClient http;
   http.setTimeout(5000);
@@ -722,7 +1150,7 @@ void handleSpoolman() {
   } else {
     webServer.send(502, "application/json", "{\"error\":\"Spoolman HTTP " + String(httpCode) + "\"}");
   }
-  http.end();
+  http.end(); 
 }
 
 int findJsonIdByName(const String &json, const String &targetName, int reqVendorId = -1) {
@@ -765,13 +1193,7 @@ int extractFirstId(const String &json) {
 
 void handleSpoolmanAdd() {
   if (SPOOLMAN_HOST == "") { webServer.send(400, "text/plain", "Spoolman host not configured"); return; }
-  String baseUrl = SPOOLMAN_HOST; baseUrl.trim();
-  if (!baseUrl.startsWith("http://") && !baseUrl.startsWith("https://")) baseUrl = "http://" + baseUrl;
-  int se = baseUrl.indexOf("://") + 3;
-  if (baseUrl.indexOf(":", se) == -1 && baseUrl.indexOf("/", se) == -1) baseUrl += ":7912";
-  while (baseUrl.endsWith("/")) baseUrl.remove(baseUrl.length() - 1);
-  baseUrl += "/api/v1";
-
+  String baseUrl = getSpoolmanBaseUrl() + "/api/v1";
   String vendor = webServer.arg("vendor"); vendor.trim(); if (vendor == "") vendor = "Generic";
   String fName = webServer.arg("filamentName"); fName.trim(); if (fName == "") fName = "PLA";
   String matId = webServer.arg("materialId");
@@ -982,6 +1404,7 @@ void loadConfig() {
       if (instr(iniData, "WIFI_HOST=")) { WIFI_HOSTNAME = split(iniData, "WIFI_HOST=", "\r\n"); WIFI_HOSTNAME.trim(); }
       if (instr(iniData, "PRINTER_HOST=")) { PRINTER_HOSTNAME = split(iniData, "PRINTER_HOST=", "\r\n"); PRINTER_HOSTNAME.trim(); }
       if (instr(iniData, "SPOOLMAN_HOST=")) { SPOOLMAN_HOST = split(iniData, "SPOOLMAN_HOST=", "\r\n"); SPOOLMAN_HOST.trim(); }
+      if (instr(iniData, "SPOOLMAN_PORT=")) { SPOOLMAN_PORT = split(iniData, "SPOOLMAN_PORT=", "\r\n"); SPOOLMAN_PORT.trim(); }
       if (instr(iniData, "MODE=")) {
         iniData.toLowerCase();
         readMode = (iniData.indexOf("mode=read") != -1);
