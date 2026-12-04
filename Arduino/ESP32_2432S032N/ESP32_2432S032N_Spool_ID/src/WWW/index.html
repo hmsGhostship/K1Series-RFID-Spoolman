@@ -436,6 +436,7 @@
       const wMap = {"1 KG":1000, "750 G":750, "600 G":600, "500 G":500, "250 G":250};
       document.getElementById("smAddVendor").innerText = document.getElementById("materialBrand").value;
       document.getElementById("smAddType").innerText = typeSel.options[typeSel.selectedIndex] ? typeSel.options[typeSel.selectedIndex].text : "";
+      document.getElementById("smAddMatId").innerText = typeSel.value || "-";
       document.getElementById("smAddHex").innerText = hex;
       document.getElementById("smAddSwatch").style.backgroundColor = hex;
       document.getElementById("smAddWeight").innerText = (wMap[document.getElementById("materialWeight").value] || 1000) + "g";
@@ -481,11 +482,23 @@
       xhr.setRequestHeader("Content-type", "application/x-www-form-urlencoded");
       xhr.send(postdata);
     }
-    function openSpoolman() {
+
+    async function openSpoolman() {
       document.getElementById("smSearch").value = "";
-      document.getElementById("smList").innerHTML = "<div class=\"sm-item\">Loading Spoolman spools...</div>";
+      document.getElementById("smList").innerHTML = "<div class=\"sm-item\">Syncing Printer DB &amp; loading Spoolman...</div>";
       document.getElementById("smStatus").innerText = "";
       document.getElementById("smDialog").showModal();
+      try {
+        const freshDb = await downloadDb();
+        if (freshDb && freshDb.includes("\"result\"")) {
+          const oldVer = jsonDb ? JSON.parse(jsonDb).result.version : "";
+          const newVer = JSON.parse(freshDb).result.version;
+          jsonDb = freshDb;
+          if (newVer && newVer !== oldVer && typeof uploadDb === "function") {
+            uploadDb(freshDb);
+          }
+        }
+      } catch (e) {}
       var xhr = new XMLHttpRequest();
       xhr.onreadystatechange = function () {
         if (this.readyState == 4) {
@@ -512,14 +525,37 @@
       xhr.open("GET", "/spoolman", true);
       xhr.send();
     }
+    
+    function isDbIdInPrinterDb(dbId) {
+      if (!dbId || !jsonDb) return false;
+      try {
+        const list = JSON.parse(jsonDb).result.list || [];
+        return list.some(item => item && item.base && String(item.base.id) === String(dbId));
+      } catch (e) {
+        return false;
+      }
+    }
+
     function filterSpoolman() {
       const q = document.getElementById("smSearch").value.trim().toLowerCase();
       const listEl = document.getElementById("smList"); listEl.innerHTML = "";
       for (let idx = 0; idx < smSpools.length; idx++) {
         const it = smSpools[idx];
-        const label = "#" + it.id + " " + it.vendor + " - " + it.filamentName + " (" + it.material + ") #" + it.colorHex + " (" + Math.round(it.remainingWeight) + "g)" + (it.crealityDbId ? " [ID:" + it.crealityDbId + "]" : "");
+        const validInDb = isDbIdInPrinterDb(it.crealityDbId);
+        const statusHint = validInDb
+          ? (" [ID:" + it.crealityDbId + "]")
+          : (it.crealityDbId ? (" [ID:" + it.crealityDbId + " fehlt in Drucker-DB!]") : " [Keine DB-ID – erst in Drucker-DB anlegen!]");
+        const label = "#" + it.id + " " + it.vendor + " - " + it.filamentName + " (" + it.material + ") #" + it.colorHex + " (" + Math.round(it.remainingWeight) + "g)" + statusHint;
         if (!q || label.toLowerCase().includes(q)) {
-          const row = document.createElement("div"); row.className = "sm-item"; row.onclick = function () { applySpoolman(idx); };
+          const row = document.createElement("div");
+          row.className = "sm-item";
+          if (validInDb) {
+            row.onclick = function () { applySpoolman(idx); };
+          } else {
+            row.style.opacity = "0.45";
+            row.style.cursor = "not-allowed";
+            row.title = "Bitte dieses Filament zuerst im Material-Editor (Drucker-DB) anlegen und mit Spoolman synchronisieren.";
+          }
           const sw = document.createElement("div"); sw.className = "sm-swatch"; sw.style.backgroundColor = "#" + it.colorHex;
           const txt = document.createElement("div"); txt.innerText = label;
           row.appendChild(sw); row.appendChild(txt); listEl.appendChild(row);
@@ -527,41 +563,22 @@
       }
       if (listEl.innerHTML === "") listEl.innerHTML = "<div class=\"sm-item\">No matching spools</div>";
     }
-        function applySpoolman(idx) {
+
+    function applySpoolman(idx) {
       const sp = smSpools[idx]; if (!sp) return;
-      const brandSel = document.getElementById("materialBrand"); let matched = false;
-      if (jsonDb && sp.crealityDbId) {
-        const list = JSON.parse(jsonDb).result.list || [];
-        for (const item of list) {
-          if (item && item.base && String(item.base.id) === sp.crealityDbId) {
-            brandSel.value = item.base.brand;
-            change_types();
-            document.getElementById("materialType").value = String(item.base.id);
-            matched = true;
-            break;
-          }
-        }
+      if (!isDbIdInPrinterDb(sp.crealityDbId)) {
+        document.getElementById("smStatus").innerHTML = "<span class=\"errormsg\">Nicht möglich: Filament-ID fehlt in der Drucker-DB. Bitte zuerst im Material-Editor anlegen!</span>";
+        return;
       }
-      if (!matched && sp.crealityDbId) {
-        // Neue ID aus Spoolman direkt übernehmen & in ESP32-DB speichern
-        if (!Array.from(brandSel.options).some(o => o.value === sp.vendor)) {
-          const opt = document.createElement("option");
-          opt.value = sp.vendor; opt.text = sp.vendor;
-          brandSel.add(opt);
+      const brandSel = document.getElementById("materialBrand");
+      const list = JSON.parse(jsonDb).result.list || [];
+      for (const item of list) {
+        if (item && item.base && String(item.base.id) === sp.crealityDbId) {
+          brandSel.value = item.base.brand;
+          change_types();
+          document.getElementById("materialType").value = String(item.base.id);
+          break;
         }
-        brandSel.value = sp.vendor;
-        document.getElementById("types").innerHTML = "<select name=\"materialType\" id=\"materialType\"><option value=\"" + sp.crealityDbId + "\">" + sp.filamentName + "</option></select>";
-        saveSpoolmanEntryToEspDb(sp.crealityDbId, sp.vendor, sp.filamentName, { material: sp.material });
-        matched = true;
-      }
-      if (!matched) {
-        let targetBrand = "Generic";
-        for (let i = 0; i < brandSel.options.length; i++) { if (brandSel.options[i].value.toLowerCase() === sp.vendor.toLowerCase()) { targetBrand = brandSel.options[i].value; break; } }
-        brandSel.value = targetBrand; change_types();
-        const typeSel = document.getElementById("materialType"); let typeMatched = false;
-        const cands = [sp.filamentName.toLowerCase(), sp.material.toLowerCase()];
-        for (const c of cands) { for (let i = 0; i < typeSel.options.length; i++) { if (typeSel.options[i].text.toLowerCase() === c) { typeSel.selectedIndex = i; typeMatched = true; break; } } if (typeMatched) break; }
-        if (!typeMatched) { for (const c of cands) { for (let i = 0; i < typeSel.options.length; i++) { if (typeSel.options[i].text.toLowerCase().includes(c)) { typeSel.selectedIndex = i; typeMatched = true; break; } } if (typeMatched) break; } }
       }
       document.getElementById("materialColor").value = "#" + sp.colorHex;
       const w = sp.initialWeight > 0 ? sp.initialWeight : sp.remainingWeight;
@@ -570,6 +587,7 @@
       document.getElementById("message").innerHTML = "<label class=\"msg\">Loaded #" + sp.id + ": " + sp.vendor + " " + sp.filamentName + "</label>";
       setTimeout(function () { document.getElementById("message").innerHTML = "<label class=\"msg\">&nbsp;</label>"; }, 5000);
     }
+
     function loadVendors() {
       try {
         const objDb = JSON.parse(jsonDb);
@@ -627,24 +645,57 @@
       xhr.open("GET", "/material_database.json", true);
       xhr.send();
     }
-    function loadParam() {
+
+    function openAbout() {
+      const smHost = document.getElementById("spoolman_host").value.trim();
+      const prHost = document.getElementById("printer_host").value.trim();
+      let html = "<tr><td colspan=\"2\"><div style=\"display:flex; justify-content:flex-end; padding-top:8px;\"><div onClick=\"dialogp.close();\" title=\"Home\" style=\"cursor:pointer; text-align:center; color:#0047AB;\"><svg xmlns=\"http://w3.org\" height=\"28px\" viewBox=\"0 0 24 24\" width=\"28px\"><path d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z\"/></svg><div style=\"font-size:11px; margin-top:-4px;\">Home</div></div></div></td></tr>";
+      html += "<tr><th colspan=\"2\"><b>K2 RFID Handheld - Info &amp; Help</b></th></tr>";
+      html += "<tr><td><b>Firmware:</b></td><td>v2.1.0 (ESP32-2432S032N)</td></tr>";
+      html += "<tr><td><b>Material DB:</b></td><td>" + (dbVersion ? "v" + dbVersion : "Loading...") + "</td></tr>";
+      html += "<tr><td><b>Printer Host:</b></td><td>" + (prHost || "Not configured") + "</td></tr>";
+      html += "<tr><td><b>Spoolman:</b></td><td>" + (smHost || "Not configured") + "</td></tr>";
+      html += "<tr><th colspan=\"2\"><b>Quick Guide</b></th></tr>";
+      html += "<tr><td colspan=\"2\" style=\"font-weight:normal; font-size:14px; line-height:1.5;\">";
+      html += "&bull; <b>READ:</b> Hold spool tag to reader to view material, color &amp; remaining weight.<br>";
+      html += "&bull; <b>WRITE:</b> Select spool settings, click <b>Apply</b>, hold hardware button &amp; scan tag.<br>";
+      html += "&bull; <b>ERASE:</b> Click <b>Erase Tag</b> to wipe the next tag back to factory defaults.";
+      html += "</td></tr>";
+      document.getElementById("param").innerHTML = html;
+      document.getElementById("pDialog").showModal();
+      document.activeElement.blur();
+    }
+
+        function loadParam() {
       var matID = document.getElementById("materialType").value;
-      const objDb = JSON.parse(jsonDb);
-      for (let i in objDb.result.list) {
-        if (objDb.result.list[i].base.id == matID) {
-          paramStr = "<tr><td></td><td><br><label style=\"display: block;text-align: right;\"><svg xmlns=\"http://w3.org\" height=\"32px\" viewBox=\"0 0 24 24\" width=\"32px\" onClick=\"dialogp.close();\"><path d=\"M0 0h24v24H0z\" fill=\"none\" /><path d=\"M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z\" /></svg></label></td></tr>";
-          paramStr += "<th colspan=\"2\"><b>Filament Type: " + objDb.result.list[i].base.name + "</b></th>";
-          for (var key in objDb.result.list[i].kvParam) {
-            paramStr += "<tr><td><b>" + key + "</b></td><td width=50px><b>" + objDb.result.list[i].kvParam[key] + "</b></td></tr>";
+      paramStr = "<tr><td colspan=\"2\"><div style=\"display:flex; justify-content:flex-end; padding-top:8px;\"><div onClick=\"dialogp.close();\" title=\"Home\" style=\"cursor:pointer; text-align:center; color:#0047AB;\"><svg xmlns=\"http://w3.org\" height=\"28px\" viewBox=\"0 0 24 24\" width=\"28px\"><path d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z\"/></svg><div style=\"font-size:11px; margin-top:-4px;\">Home</div></div></div></td></tr>";
+      let found = false;
+      if (jsonDb && matID) {
+        try {
+          const objDb = JSON.parse(jsonDb);
+          for (let i in objDb.result.list) {
+            if (objDb.result.list[i].base.id == matID) {
+              paramStr += "<tr><th colspan=\"2\"><b>Filament Type: " + objDb.result.list[i].base.name + "</b></th></tr>";
+              for (var key in objDb.result.list[i].kvParam) {
+                paramStr += "<tr><td><b>" + key + "</b></td><td width=\"50px\"><b>" + objDb.result.list[i].kvParam[key] + "</b></td></tr>";
+              }
+              found = true;
+              break;
+            }
           }
-        }
+        } catch (e) {}
       }
-      paramStr += "</tr>";
+      if (!found) {
+        paramStr += "<tr><th colspan=\"2\"><b>Filament Info</b></th></tr>";
+        paramStr += "<tr><td colspan=\"2\" style=\"text-align:center; padding:20px;\">No parameter details available for ID: " + (matID || "none") + "</td></tr>";
+      }
       document.getElementById("param").innerHTML = paramStr;
       document.getElementById("pDialog").showModal();
       document.activeElement.blur();
     }
+
     function loadUpdate() { document.getElementById("uDialog").showModal(); document.activeElement.blur(); }
+
     function loadDbUpdate() {
       document.getElementById("dDialog").showModal(); document.activeElement.blur();
       const hasPrinter = document.getElementById("printer_host").value.trim().length > 0;
@@ -933,7 +984,7 @@
     <div class="main">
       <table>
         <tr>
-          <td><br><label style="display:block;text-align:left;"><svg xmlns="http://w3.org" height="32px" viewBox="0 0 24 24" width="32px" onClick="loadParam();"><path d="M0 0h24v24H0V0z" fill="none"/><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg></label></td>
+          <td><br><label style="display:block;text-align:left;"><svg xmlns="http://w3.org" height="32px" viewBox="0 0 24 24" width="32px" onClick="openAbout();" title="About &amp; Help"><path d="M0 0h24v24H0V0z" fill="none"/><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg></label></td>
           <td><br><label style="display:block;text-align:right;"><svg xmlns="http://w3.org" height="32px" viewBox="0 0 24 24" width="32px" onClick="openConf();"><path d="M0,0h24v24H0V0z" fill="none"/><path d="M19.14,12.94c0.04-0.3,0.06-0.61,0.06-0.94c0-0.32-0.02-0.64-0.07-0.94l2.03-1.58c0.18-0.14,0.23-0.41,0.12-0.61l-1.92-3.32c-0.12-0.22-0.37-0.29-0.59-0.22l-2.39,0.96c-0.5-0.38-1.03-0.7-1.62-0.94L14.4,2.81c-0.04-0.24-0.24-0.41-0.48-0.41h-3.84c-0.24,0-0.43,0.17-0.47,0.41L9.25,5.35C8.66,5.59,8.12,5.92,7.63,6.29L5.24,5.33c-0.22-0.08-0.47,0-0.59,0.22L2.74,8.87C2.62,9.08,2.66,9.34,2.86,9.48l2.03,1.58C4.84,11.36,4.8,11.69,4.8,12s0.02,0.64,0.07,0.94l-2.03,1.58c-0.18,0.14-0.23,0.41-0.12,0.61l1.92,3.32c0.12,0.22,0.37,0.29,0.59,0.22l2.39-0.96c0.5,0.38,1.03,0.7,1.62,0.94l0.36,2.54c0.05,0.24,0.24,0.41,0.48,0.41h3.84c0.24,0,0.44-0.17,0.47-0.41l0.36-2.54c0.59-0.24,1.13-0.56,1.62-0.94l2.39,0.96c0.22,0.08,0.47,0,0.59-0.22l1.92-3.32c0.12-0.22,0.07-0.47-0.12-0.61L19.14,12.94z M12,15.6c-1.98,0-3.6-1.62-3.6-3.6s1.62-3.6,3.6-3.6s3.6,1.62,3.6,3.6S13.98,15.6,12,15.6z"/></svg></label></td>
         </tr>
         <tr>
@@ -945,7 +996,10 @@
           </td>
         </tr>
         <tr><td><b>Filament Brand:</b></td><td><div class="brands" id="brands"><select name="materialBrand" id="materialBrand"></select></div></td></tr>
-        <tr><td><b>Filament Type:</b></td><td><div class="types" id="types"><select name="materialType" id="materialType"></select></div></td></tr>
+        <tr>
+          <td><b>Filament Type:</b><br><a href="javascript:void(0)" onClick="loadParam();" style="font-size:12px; color:#0047AB; text-decoration:underline;">Show Params</a></td>
+          <td><div class="types" id="types"><select name="materialType" id="materialType"></select></div></td>
+        </tr>
         <tr>
           <td><b>Spool Size:</b></td>
           <td>
@@ -999,6 +1053,7 @@
           </tr>
           <tr><td><b>Vendor:</b></td><td id="smAddVendor"></td></tr>
           <tr><td><b>Type:</b></td><td id="smAddType"></td></tr>
+          <tr><td><b>DB ID:</b></td><td><span id="smAddMatId"></span></td></tr>
           <tr><td><b>Color:</b></td><td><span id="smAddHex"></span><span id="smAddSwatch" class="sm-swatch" style="display:inline-block; vertical-align:middle; margin-left:8px;"></span></td></tr>
           <tr><td><b>Weight:</b></td><td id="smAddWeight"></td></tr>
           <tr><td colspan="2"><br><b>Enter Color Name:</b><br><input type="text" id="smColorName" style="width:92%; margin-top:6px;"></td></tr>
@@ -1013,9 +1068,16 @@
     <center>
       <div class="main">
         <table style="width:92%; max-width:460px;">
-          <tr>
-            <td><br><label style="display:block; text-align:left;">Load from Spoolman</label></td>
-            <td><br><label style="display:block; text-align:right;"><svg xmlns="http://w3.org" height="32px" viewBox="0 0 24 24" width="32px" onClick="document.getElementById('smDialog').close();"><path d="M0 0h24v24H0z" fill="none"/><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg></label></td>
+                    <tr>
+            <td style="vertical-align:bottom;"><label style="display:block; text-align:left;">Load from Spoolman</label></td>
+            <td>
+              <div style="display:flex; justify-content:flex-end; padding-top:8px;">
+                <div onClick="document.getElementById('smDialog').close();" title="Home" style="cursor:pointer; text-align:center; color:#0047AB;">
+                  <svg xmlns="http://w3.org" height="28px" viewBox="0 0 24 24" width="28px"><path d="M0 0h24v24H0z" fill="none"/><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+                  <div style="font-size:11px; margin-top:-4px;">Home</div>
+                </div>
+              </div>
+            </td>
           </tr>
         </table>
         <input type="text" id="smSearch" placeholder="Search spool..." oninput="filterSpoolman()" style="width:88%; max-width:440px;">

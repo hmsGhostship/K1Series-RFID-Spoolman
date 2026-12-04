@@ -960,9 +960,18 @@ void loop() {
     bool verifyOk = false;
     if (writeOk) {
       nfc.SAMConfig();
-      delay(25);
-      if (nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &uidLength, 200) &&
-          nfc.mifareclassic_AuthenticateBlock(uid, uidLength, 7, 0, ekey)) {
+      delay(50);
+      bool reAuthOk = false;
+      for (int a = 0; a < 2 && !reAuthOk; a++) {
+        if (nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &uidLength, 250) &&
+            nfc.mifareclassic_AuthenticateBlock(uid, uidLength, 4, 0, ekey)) {
+          reAuthOk = true;
+        } else {
+          delay(30);
+        }
+      }
+      if (reAuthOk) {
+
         String verifyStr = "";
         bool readBackOk = true;
         for (uint8_t b = 4; b < 6; b++) {
@@ -1227,14 +1236,22 @@ void handleSpoolmanAdd() {
   }
   if (filamentId == -1 && http.begin(baseUrl + "/filament")) {
     http.addHeader("Content-Type", "application/json");
+    if (mat.length() > 16) mat = mat.substring(0, 16);
     String fBody = "{\"name\":\"" + fullFName + "\",\"vendor_id\":" + String(vendorId) + ",\"material\":\"" + mat + "\",\"diameter\":" + String(dia, 2) + ",\"color_hex\":\"" + hex + "\"";
     if (nTemp > 0) fBody += ",\"settings_extruder_temp\":" + String(nTemp);
     if (bTemp > 0) fBody += ",\"settings_bed_temp\":" + String(bTemp);
     if (dens > 0) fBody += ",\"density\":" + String(dens, 2);
     fBody += ",\"comment\":\"Created by: K2 RFID | Creality DB ID: " + matId + "\"}";
     int c = http.POST(fBody);
-    if (c == 200 || c == 201) filamentId = extractFirstId(http.getString());
+    String resp = http.getString();
     http.end();
+    if (c == 200 || c == 201) {
+      filamentId = extractFirstId(resp);
+    } else {
+      Serial.println("Spoolman Filament POST failed (" + String(c) + "): " + resp);
+      webServer.send(500, "text/plain", "Filament error (" + String(c) + "): " + resp);
+      return;
+    }
   }
   if (filamentId == -1) { webServer.send(500, "text/plain", "Filament error"); return; }
 
