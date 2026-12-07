@@ -1130,7 +1130,7 @@ namespace CFS_RFID
                 var localData = GetMaterialByID(materialID);
                 if (localData == null) return "MaterialID " + materialID + " not found";
                 string vendorName = localData.FilamentVendor.Trim();
-                string fNameWithColor = localData.FilamentName.Trim() + " (" + colorName + ")";
+                string filamentName = localData.FilamentName.Trim();
                 int vendorId = -1;
                 string vRes = PerformSmRequest(baseUrl + "/vendor", "GET");
                 if (vRes == null)
@@ -1169,7 +1169,7 @@ namespace CFS_RFID
                         int vIdCheck = (f["vendor"] != null && f["vendor"].Type != JTokenType.Null)
                                        ? (int)f["vendor"]["id"] : -1;
 
-                        if (vIdCheck == vendorId && string.Equals(f["name"].ToString(), fNameWithColor, StringComparison.OrdinalIgnoreCase))
+                        if (vIdCheck == vendorId && string.Equals(f["name"].ToString(), filamentName, StringComparison.OrdinalIgnoreCase))
                         {
                             filamentId = (int)f["id"];
                             break;
@@ -1179,10 +1179,10 @@ namespace CFS_RFID
                 if (filamentId == -1)
                 {
                     var fBodyDict = new Dictionary<string, object>();
-                    fBodyDict.Add("name", fNameWithColor);
+                    fBodyDict.Add("name", filamentName);
                     fBodyDict.Add("vendor_id", vendorId);
                     fBodyDict.Add("color_hex", hexColor.Replace("#", ""));
-                    fBodyDict.Add("comment", "Created by: Cfs RFID");
+                    fBodyDict.Add("comment", "Creality DB ID: " + materialID + " | Created by: Cfs RFID");
                     if (!string.IsNullOrEmpty(localData.FilamentParam))
                     {
                         JObject root = JObject.Parse(localData.FilamentParam);
@@ -1214,11 +1214,11 @@ namespace CFS_RFID
                         filament_id = filamentId,
                         initial_weight = weightGrams,
                         remaining_weight = weightGrams,
-                        comment = "RFID tagged for " + printerType
+                        comment = "Creality DB ID: " + materialID + " | RFID tagged for " + printerType
                     };
                     string sBody = JsonConvert.SerializeObject(sBodyObj);
                     string ret = PerformSmRequest(baseUrl + "/spool", "POST", sBody);
-                    return ret != null ? "Spool created for\n" + fNameWithColor : "Failed to create spool";
+                    return ret != null ? "Spool created for\n" + filamentName : "Failed to create spool";
                 }
             }
             catch (Exception e)

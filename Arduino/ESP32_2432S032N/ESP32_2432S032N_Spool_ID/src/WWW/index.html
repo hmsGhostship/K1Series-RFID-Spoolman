@@ -440,8 +440,6 @@
       document.getElementById("smAddHex").innerText = hex;
       document.getElementById("smAddSwatch").style.backgroundColor = hex;
       document.getElementById("smAddWeight").innerText = (wMap[document.getElementById("materialWeight").value] || 1000) + "g";
-      document.getElementById("smColorName").value = "";
-      document.getElementById("smColorName").placeholder = findNearestColor(hex);
       document.getElementById("smAddStatus").innerText = "";
       document.getElementById("smAddDialog").showModal();
     }
@@ -453,7 +451,7 @@
       const hex = document.getElementById("materialColor").value.replace("#", "").toUpperCase();
       const wMap = {"1 KG":1000, "750 G":750, "600 G":600, "500 G":500, "250 G":250};
       const grams = wMap[document.getElementById("materialWeight").value] || 1000;
-      const colorName = document.getElementById("smColorName").value.trim() || document.getElementById("smColorName").placeholder || hex;
+      const colorName = "";
       let mat = "PLA", dia = 1.75, nTemp = 0, bTemp = 0, dens = 0;
       if (jsonDb) {
         try {
@@ -544,7 +542,7 @@
         const validInDb = isDbIdInPrinterDb(it.crealityDbId);
         const statusHint = validInDb
           ? (" [ID:" + it.crealityDbId + "]")
-          : (it.crealityDbId ? (" [ID:" + it.crealityDbId + " fehlt in Drucker-DB!]") : " [Keine DB-ID – erst in Drucker-DB anlegen!]");
+          : (it.crealityDbId ? (" [ID:" + it.crealityDbId + " missing in Printer DB!]") : " [No DB ID – add to Printer DB first!]");
         const label = "#" + it.id + " " + it.vendor + " - " + it.filamentName + " (" + it.material + ") #" + it.colorHex + " (" + Math.round(it.remainingWeight) + "g)" + statusHint;
         if (!q || label.toLowerCase().includes(q)) {
           const row = document.createElement("div");
@@ -554,7 +552,7 @@
           } else {
             row.style.opacity = "0.45";
             row.style.cursor = "not-allowed";
-            row.title = "Bitte dieses Filament zuerst im Material-Editor (Drucker-DB) anlegen und mit Spoolman synchronisieren.";
+            row.title = "Please add this filament to the Material Editor (Printer DB) first and synchronize with Spoolman.";
           }
           const sw = document.createElement("div"); sw.className = "sm-swatch"; sw.style.backgroundColor = "#" + it.colorHex;
           const txt = document.createElement("div"); txt.innerText = label;
@@ -567,7 +565,7 @@
     function applySpoolman(idx) {
       const sp = smSpools[idx]; if (!sp) return;
       if (!isDbIdInPrinterDb(sp.crealityDbId)) {
-        document.getElementById("smStatus").innerHTML = "<span class=\"errormsg\">Nicht möglich: Filament-ID fehlt in der Drucker-DB. Bitte zuerst im Material-Editor anlegen!</span>";
+        document.getElementById("smStatus").innerHTML = "<span class=\"errormsg\">Not possible: Filament ID missing in Printer DB. Please add it in the Material Editor first!</span>";
         return;
       }
       const brandSel = document.getElementById("materialBrand");
@@ -1056,7 +1054,6 @@
           <tr><td><b>DB ID:</b></td><td><span id="smAddMatId"></span></td></tr>
           <tr><td><b>Color:</b></td><td><span id="smAddHex"></span><span id="smAddSwatch" class="sm-swatch" style="display:inline-block; vertical-align:middle; margin-left:8px;"></span></td></tr>
           <tr><td><b>Weight:</b></td><td id="smAddWeight"></td></tr>
-          <tr><td colspan="2"><br><b>Enter Color Name:</b><br><input type="text" id="smColorName" style="width:92%; margin-top:6px;"></td></tr>
         </table>
         <br><div id="smAddStatus" class="msg"></div><br>
         <input type="button" class="btn" value="Cancel" onClick="document.getElementById('smAddDialog').close();">

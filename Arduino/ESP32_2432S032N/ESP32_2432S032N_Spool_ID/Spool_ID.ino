@@ -15,16 +15,16 @@
 #include <Fonts/FreeSansBold12pt7b.h>
 #include <rom/miniz.h>
 
-// Onboard RGB-LED (Low-Aktiv: LOW = An, HIGH = Aus)
+// Onboard RGB-LED (Low-Activ: LOW = On, HIGH = Off)
 #define LED_R 4
 #define LED_G 16
 #define LED_B 17
 
 #define PN532_IRQ   32
 #define PN532_RESET 33
-#define SPK_PIN     26   // Onboard-Lautsprecher-Anschluss (oder frei waehlbar)
-#define MODE_PIN    0   // Freier Pin fuer deinen Taster gegen GND (mit INPUT_PULLUP)
-#define BAT_PIN     35   // Freier ADC1-Pin an der 2. weißen JST-Buchse (mit 1:1 Spannungsteiler)
+#define SPK_PIN     26   // Onboard speaker connection (or freely selectable)
+#define MODE_PIN    0   // Free pin for your button to GND (with INPUT_PULLUP)
+#define BAT_PIN     35   // Free ADC1 pin at the second white JST connector (with a 1:1 voltage divider)
 
 // Display-Ausrichtung (0 = Hoch, 1 = Quer, 2 = Hoch 180°, 3 = Quer 180°)
 #define DISPLAY_ROTATION 2
@@ -37,13 +37,13 @@
 #define TFT_RST     -1
 #define TFT_BL      27
 
-#define BL_BRIGHT       255     // Volle Helligkeit (0 - 255)
-#define BL_DIM          30      // Gedimmte Helligkeit im Leerlauf
-#define DIM_TIMEOUT_MS  30000   // Nach 30 Sekunden ohne Aktion dimmen
+#define BL_BRIGHT       255     // Full brightness (0 - 255)
+#define BL_DIM          30      // Dimmed brightness while idle
+#define DIM_TIMEOUT_MS  30000   // Dim after 30 seconds of inactivity
 
 unsigned long lastActivityMs = 0;
 bool isDisplayDimmed = false;
-bool btnWriteConsumed = false; // Sperrt WRITE nach erfolgreichem Schreiben bis zum Loslassen
+bool btnWriteConsumed = false; // Blocks WRITE after a successful write until the button is released
 
 void wakeDisplay() {
   lastActivityMs = millis();
@@ -59,12 +59,12 @@ Adafruit_PN532 nfc(PN532_IRQ, PN532_RESET);
 SPIClass hspi(HSPI);
 Adafruit_ST7789 tft = Adafruit_ST7789(&hspi, TFT_CS, TFT_DC, TFT_RST);
 
-// Aktuelle Anzeige-Werte fürs Display
+// Current display values
 String dispBrand  = "Generic";
 String dispType   = "PLA";
 String dispSize   = "1 KG";
 String dispColor  = "0000FF";
-String dispMsg    = "Bereit...";
+String dispMsg    = "Ready...";
 uint16_t dispMsgColor = ST77XX_BLACK;
 
 uint8_t key[6];
@@ -88,8 +88,8 @@ String SPOOLMAN_HOST = "";
 String SPOOLMAN_PORT = "";
 bool encrypted = false;
 
-bool readMode = true; // Standard im Setup: READ
-bool eraseMode = false; // Einmaliger Tag-Löschmodus (Werkszustand)
+bool readMode = true; // Default in setup: READ
+bool eraseMode = false; // One-time tag erase mode (factory default)
 int lastHwState = HIGH;
 String lastReadData = "";
 String lastReadStatus = "";
@@ -138,16 +138,16 @@ bool isWriteActive() {
 void updateHwSwitch() {
   int curState = digitalRead(MODE_PIN);
   if (curState != lastHwState) {
-    delay(20); // Entprellen
+    delay(20); // Debounce
     curState = digitalRead(MODE_PIN);
     if (curState != lastHwState) {
       lastHwState = curState;
       if (lastHwState == HIGH) {
-        btnWriteConsumed = false; // Taster losgelassen -> Sperre wieder freigeben
+        btnWriteConsumed = false; // Button released -> re-enable lock
       }
       Serial.println(lastHwState == LOW
-        ? "Taster: GEDRUECKT (Aktiver Modus: SCHREIBEN)"
-        : "Taster: LOSGELASSEN (Aktiver Modus: LESEN)");
+        ? "Button: PRESSED (Active Mode: WRITE)"
+        : "Button: RELEASED (Active Mode: READ)");
       updateDisplay();
     }
   }
@@ -183,10 +183,10 @@ void printCentered(const String &txt, int y, const GFXfont *font, uint16_t color
 }
 
 void updateLed(bool writeAct) {
-  int dim = 235; // 255 = aus, 235 = angenehm dezent, 0 = volle Helligkeit
-  analogWrite(LED_R, writeAct ? dim : 255);  // Rot bei WRITE
-  analogWrite(LED_G, writeAct ? 255 : dim);  // Grün bei READ
-  analogWrite(LED_B, 255);                   // Blau immer aus
+  int dim = 235; // 255 = off, 235 = pleasantly subtle, 0 = full brightness
+  analogWrite(LED_R, writeAct ? dim : 255);  // Red on WRITE
+  analogWrite(LED_G, writeAct ? 255 : dim);  // Green on READ
+  analogWrite(LED_B, 255);                   // Blue always off
 }
 
 String extractJsonField(const String &chunk, const String &key) {
@@ -345,7 +345,7 @@ bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) 
       baseSize.toLowerCase();
       dispSize = String((int)round(foundRemG)) + "g / " + baseSize;
     }
-    Serial.println("Spoolman Live-Treffer: " + foundBrand + " - " + foundName + " (" + dispSize + ")");
+    Serial.println("Spoolman live match: " + foundBrand + " - " + foundName + " (" + dispSize + ")");
   }
   return matched;
 }
@@ -365,7 +365,7 @@ void lookupMaterialInDb(const String &matId) {
             dispBrand = line.substring(sep1 + 1, sep2);
             dispType  = line.substring(sep2 + 1) + " (" + matId + ")";
             f.close();
-            lookupSpoolmanDirectCpp(matId, false); // Restgewicht live aus Spoolman holen
+            lookupSpoolmanDirectCpp(matId, false); // Fetch remaining weight live from Spoolman
             return;
           }
         }
@@ -374,7 +374,7 @@ void lookupMaterialInDb(const String &matId) {
     }
   }
 
-  // Nicht in /idmap.txt gefunden -> jetzt live bei Spoolman nachschlagen
+  // Not found in /idmap.txt -> look it up live in Spoolman
   if (!lookupSpoolmanDirectCpp(matId, true)) {
     dispBrand = "Unknown";
     dispType  = "ID: " + matId;
@@ -388,8 +388,8 @@ int getBatteryPercent() {
     mv += analogReadMilliVolts(BAT_PIN);
     delay(2);
   }
-  float batVolt = (mv / 8.0f) * 2.0f / 1000.0f; // Faktor 2 wegen 1:1 Spannungsteiler
-  if (batVolt < 2.5f) return -1; // Kein Akku angeschlossen / Pin offen
+  float batVolt = (mv / 8.0f) * 2.0f / 1000.0f; // Factor of 2 due to the 1:1 voltage divider
+  if (batVolt < 2.5f) return -1; // No battery connected / pin floating
   int pct = (int)((batVolt - 3.30f) / (4.20f - 3.30f) * 100.0f);
   if (pct > 100) pct = 100;
   if (pct < 0) pct = 0;
@@ -446,7 +446,7 @@ void updateDisplay() {
   updateLed(writeAct);
   tft.fillScreen(bgCol);
 
-  // Materialname und ID trennen
+  // Separate material name and ID
   String matName = dispType;
   String matIdBadge = "";
   int pOpen = dispType.lastIndexOf('(');
@@ -469,7 +469,7 @@ void updateDisplay() {
   uint16_t headerCol  = eraseMode ? eraseBadge : (writeAct ? writeBadge : readBadge);
 
   if (DISPLAY_ROTATION == 1 || DISPLAY_ROTATION == 3) {
-    // ================= QUERFORMAT (320 x 240) =================
+    // ================= LANDSCAPE (320 x 240) =================
     tft.fillRoundRect(10, 8, 300, 30, 8, headerCol);
     String modeTxt = eraseMode ? "ERASE TAG" : ((lastHwState == LOW && !btnWriteConsumed) ? "WRITE (BTN)" : (writeAct ? "WRITE MODE" : "READ MODE"));
     int hdrW = (batPct >= 0) ? 215 : 300;
@@ -493,13 +493,13 @@ void updateDisplay() {
     tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(18, 134);
     tft.print(matName.length() > 18 ? matName.substring(0, 17) + ".." : matName);
 
-    // SIZE (einzeilig)
+    // SIZE (single line)
     tft.fillRoundRect(10, 158, 204, 30, 6, cardCol);
     tft.drawRoundRect(10, 158, 204, 30, 6, borderCol);
     tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(18, 178); tft.print("SIZE:");
     tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(74, 178); tft.print(dispSize);
 
-    // COLOR (rechts)
+    // COLOR (right)
     tft.fillRoundRect(222, 44, 88, 144, 6, cardCol);
     tft.drawRoundRect(222, 44, 88, 144, 6, borderCol);
     tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(238, 61); tft.print("COLOR");
@@ -507,7 +507,7 @@ void updateDisplay() {
     tft.drawRoundRect(232, 70, 68, 86, 6, ST77XX_WHITE);
     tft.setFont(&FreeSans9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(231, 180); tft.print("#" + hexUpper);
 
-    // 6. STATUS UNTEN (vollflächig farbig bei OK / Fehler)
+    // 6. STATUS BOTTOM (solid color for OK / error)
     tft.fillRoundRect(8, 272, 224, 40, 6, statusBgCol);
     if (!isStatusErr && !isStatusOk) tft.drawRoundRect(8, 272, 224, 40, 6, borderCol);
     String m = dispMsg.length() > 21 ? dispMsg.substring(0, 20) + ".." : dispMsg;
@@ -515,7 +515,7 @@ void updateDisplay() {
 
 
   } else {
-    // ================= HOCHFORMAT (240 x 320) - 1-Spalten-Design =================
+    // ================= PORTRAIT (240 x 320) - single-column design =================
     // 1. Header (y = 8, H = 34)
     tft.fillRoundRect(8, 8, 224, 34, 8, headerCol);
     String modeTxt = writeAct ? (lastHwState == LOW ? "WRITE (BTN)" : "WRITE MODE") : "READ MODE";
@@ -540,13 +540,13 @@ void updateDisplay() {
     tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(16, 145);
     tft.print(matName.length() > 19 ? matName.substring(0, 18) + ".." : matName);
 
-    // 4. SIZE einzeilig (y = 164, H = 34)
+    // 4. SIZE on one line (y = 164, H = 34)
     tft.fillRoundRect(8, 164, 224, 34, 6, cardCol);
     tft.drawRoundRect(8, 164, 224, 34, 6, borderCol);
     tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(16, 186); tft.print("SPOOL SIZE:");
     tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(135, 186); tft.print(dispSize);
 
-    // 5. COLOR über volle Breite mit Hex-Wert daneben (y = 204, H = 62)
+    // 5. COLOR across full width with hex value beside it (y = 204, H = 62)
     tft.fillRoundRect(8, 204, 224, 62, 6, cardCol);
     tft.drawRoundRect(8, 204, 224, 62, 6, borderCol);
     tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(16, 225); tft.print("COLOR");
@@ -554,7 +554,7 @@ void updateDisplay() {
     tft.fillRoundRect(148, 212, 74, 46, 6, spoolCol);
     tft.drawRoundRect(148, 212, 74, 46, 6, ST77XX_WHITE);
 
-    // 6. STATUS UNTEN (y = 272, H = 40)
+    // 6. STATUS AT BOTTOM (y = 272, H = 40)
     tft.fillRoundRect(8, 272, 224, 40, 6, cardCol);
     tft.drawRoundRect(8, 272, 224, 40, 6, borderCol);
     String m = dispMsg.length() > 21 ? dispMsg.substring(0, 20) + ".." : dispMsg;
@@ -575,7 +575,7 @@ void setup() {
   lastActivityMs = millis();
   hspi.begin(TFT_SCLK, -1, TFT_MOSI, TFT_CS);
   tft.init(240, 320);
-  tft.setRotation(DISPLAY_ROTATION); // Querformat (1 oder 3 je nach Einbaurichtung)
+  tft.setRotation(DISPLAY_ROTATION); // Landscape orientation (1 or 3 depending on installation direction)
   Serial.println("ESP32 PN532 setup started");
   pinMode(MODE_PIN, INPUT_PULLUP);
   lastHwState = digitalRead(MODE_PIN);
@@ -589,9 +589,9 @@ void setup() {
   nfc.begin();
   uint32_t versiondata = nfc.getFirmwareVersion();
   if (!versiondata) {
-    Serial.println("PN532 nicht gefunden! I2C-Schalter & Verkabelung pruefen.");
+    Serial.println("PN532 not found! Check the I2C switch and wiring.");
   } else {
-    Serial.printf("PN532 gefunden (Chip PN5%02X)\n", (versiondata >> 24) & 0xFF);
+    Serial.printf("PN532 found (chip PN5%02X)\n", (versiondata >> 24) & 0xFF);
     nfc.SAMConfig();
   }
 
@@ -616,9 +616,9 @@ void setup() {
     }
     if (WiFi.status() == WL_CONNECTED) {
       connectedToHome = true;
-      Serial.print("ESP32-Heimnetz-IP: ");
+      Serial.print("ESP32 home network IP: ");
       Serial.println(WiFi.localIP());
-      Serial.printf("WLAN Signalstaerke (RSSI): %d dBm\n", WiFi.RSSI());
+      Serial.printf("Wi-Fi signal strength (RSSI): %d dBm\n", WiFi.RSSI());
     }
   }
 
@@ -627,7 +627,7 @@ void setup() {
     WiFi.setSleep(false);
     WiFi.softAPConfig(Server_IP, Server_IP, Subnet_Mask);
     bool apStarted = WiFi.softAP(AP_SSID.c_str(), AP_PASS.c_str());
-    Serial.printf("AP Fallback gestartet: %s | Name: %s | IP: %s\n", apStarted ? "ja" : "nein", AP_SSID.c_str(), WiFi.softAPIP().toString().c_str());
+    Serial.printf("AP fallback started: %s | Name: %s | IP: %s\n", apStarted ? "yes" : "no", AP_SSID.c_str(), WiFi.softAPIP().toString().c_str());
   }
 
   if (WIFI_HOSTNAME != "") {
@@ -684,13 +684,13 @@ void loop() {
   updateHwSwitch();
   webServer.handleClient();
 
-  // Display nach 30s Inaktivität dimmen
+  // Dim display after 30s of inactivity
   if (!isDisplayDimmed && (millis() - lastActivityMs > DIM_TIMEOUT_MS)) {
     isDisplayDimmed = true;
     analogWrite(TFT_BL, BL_DIM);
   }
 
-  // Farbige Status-Badge nach 4s wieder neutral auf "Ready" setzen
+  // Reset colored status badge to neutral "Ready" after 4s
   if (statusClearMs > 0 && millis() > statusClearMs) {
     statusClearMs = 0;
     dispMsg = "Ready";
@@ -709,7 +709,7 @@ void loop() {
     }
   }
 
-  // Akku-Anzeige alle 30s prüfen (ohne Display aufzuwecken)
+  // Check battery indicator every 30s (without waking the display)
   static unsigned long lastBatCheck = 0;
   static int lastBatPct = -2;
   if (BAT_PIN >= 0 && millis() - lastBatCheck > 30000) {
@@ -726,16 +726,16 @@ void loop() {
     }
   }
 
-    // =========================================================================
-  // 2. NFC-TAG ERKENNUNG & AUTHENTIFIZIERUNG (schnelles Polling + Retry)
+  // =========================================================================
+  // 2. NFC TAG DETECTION & AUTHENTICATION (fast polling + retry)
   // =========================================================================
   static unsigned long lastNfcCheck = 0;
   static unsigned long lastTagTime = 0;
   if (millis() - lastTagTime < 1500) {
-    return; // 1,5s Cooldown nach abgeschlossenem Vorgang
+    return; // 1.5s cooldown after completed operation
   }
   if (millis() - lastNfcCheck < 80) {
-    return; // Schnelleres 80ms-Polling reagiert sofort beim Annähern
+    return; // Faster 80ms polling responds immediately when a tag approaches
   }
   lastNfcCheck = millis();
 
@@ -755,7 +755,7 @@ void loop() {
   encrypted = false;
   createKey(uid);
 
-  // Authentifizierung mit 2 Versuchen (Standard-Key & Creality-Key)
+  // Authentication with 2 attempts (standard key & Creality key)
   bool authOk = false;
   for (int attempt = 0; attempt < 2 && !authOk; attempt++) {
     if (attempt > 0) {
@@ -777,7 +777,7 @@ void loop() {
   if (!authOk) {
     authFailStreak++;
     if (authFailStreak < 3) {
-      return; // Beim Annähern kurz abwarten, bis Tag ruhig auf der Antenne liegt
+      return; // Briefly wait while approaching until the tag is steady on the antenna
     }
     authFailStreak = 0;
     Serial.println("Both keys failed");
@@ -795,7 +795,7 @@ void loop() {
   authFailStreak = 0;
 
   // =========================================================================
-  // 3. LESEMODUS (READ) MIT BLOCK-RETRY
+  // 3. READ MODE WITH BLOCK RETRY
   // =========================================================================
     if (eraseMode) {
     uint8_t zeroBlk[16] = {0};
@@ -812,7 +812,7 @@ void loop() {
       if (!blkOk) eraseOk = false;
     }
 
-    // Sektor-Trailer (Block 7) wieder auf Standard-Key (FF FF FF FF FF FF) setzen
+    // Reset the sector trailer (block 7) to the standard key (FF FF FF FF FF FF)
     if (eraseOk && encrypted) {
       uint8_t trailer[16];
       if (nfc.mifareclassic_ReadDataBlock(7, trailer)) {
@@ -863,7 +863,7 @@ void loop() {
     for (uint8_t blockID = 4; blockID < 7; blockID++) {
       uint8_t buffer[16];
       bool blkOk = false;
-      for (int r = 0; r < 3; r++) { // Bis zu 3 Leseversuche pro Block
+      for (int r = 0; r < 3; r++) { // Up to 3 read attempts per block
         if (nfc.mifareclassic_ReadDataBlock(blockID, buffer)) {
           blkOk = true;
           break;
@@ -912,7 +912,7 @@ void loop() {
     }
 
   // =========================================================================
-  // 4. SCHREIBMODUS & VERIFIZIERUNG (WRITE) MIT BLOCK-RETRY
+  // 4. WRITE MODE & VERIFICATION WITH BLOCK RETRIES
   // =========================================================================
   } else {
     byte blockData[17];
@@ -924,7 +924,7 @@ void loop() {
       if (blockID >= 4 && blockID < 7) {
         aes.encrypt(1, blockData, encData);
         bool blkWr = false;
-        for (int w = 0; w < 3; w++) { // Bis zu 3 Schreibversuche pro Block
+        for (int w = 0; w < 3; w++) { // Up to 3 write attempts per block
           if (nfc.mifareclassic_WriteDataBlock(blockID, encData)) {
             blkWr = true;
             break;
@@ -956,7 +956,7 @@ void loop() {
       }
     }
 
-    // Direktes Gegenlesen & Verifizieren
+    // Direct readback & verification
     bool verifyOk = false;
     if (writeOk) {
       nfc.SAMConfig();
@@ -1214,7 +1214,7 @@ void handleSpoolmanAdd() {
   int nTemp = webServer.arg("nozzleTemp").toInt();
   int bTemp = webServer.arg("bedTemp").toInt();
   float dens = webServer.arg("density").toFloat();
-  String fullFName = fName + " (" + cName + ")";
+  String fullFName = fName;
 
   HTTPClient http; http.setTimeout(5000);
   int vendorId = -1;

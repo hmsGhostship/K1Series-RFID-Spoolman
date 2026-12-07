@@ -409,7 +409,7 @@ void handleSpoolmanAdd() {
   int nTemp = webServer.arg("nozzleTemp").toInt();
   int bTemp = webServer.arg("bedTemp").toInt();
   float dens = webServer.arg("density").toFloat();
-  String fullFName = fName + " (" + cName + ")";
+  String fullFName = fName;
 
   HTTPClient http; http.setTimeout(5000);
   int vendorId = -1;

@@ -453,7 +453,7 @@ void handleSpoolmanAdd() {
   float dia = webServer.arg("diameter").toFloat(); if (dia <= 0) dia = 1.75;
   int nTemp = webServer.arg("nozzleTemp").toInt(), bTemp = webServer.arg("bedTemp").toInt();
   float dens = webServer.arg("density").toFloat();
-  String fullFName = fName + " (" + cName + ")";
+  String fullFName = fName;
 
   WiFiClient client; HTTPClient http; http.setTimeout(5000);
   int vendorId = -1;
