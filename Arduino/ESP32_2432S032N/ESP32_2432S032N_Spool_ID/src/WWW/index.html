@@ -443,6 +443,7 @@
       document.getElementById("smAddStatus").innerText = "";
       document.getElementById("smAddDialog").showModal();
     }
+
     function submitAddSpoolman() {
       const matId = document.getElementById("materialType").value;
       const brand = document.getElementById("materialBrand").value;
@@ -481,13 +482,13 @@
       xhr.send(postdata);
     }
 
-    async function openSpoolman() {
+        function openSpoolman() {
       document.getElementById("smSearch").value = "";
-      document.getElementById("smList").innerHTML = "<div class=\"sm-item\">Syncing Printer DB &amp; loading Spoolman...</div>";
+      document.getElementById("smList").innerHTML = "<div class=\"sm-item\">Loading Spoolman...</div>";
       document.getElementById("smStatus").innerText = "";
       document.getElementById("smDialog").showModal();
-      try {
-        const freshDb = await downloadDb();
+
+      downloadDb().then(freshDb => {
         if (freshDb && freshDb.includes("\"result\"")) {
           const oldVer = jsonDb ? JSON.parse(jsonDb).result.version : "";
           const newVer = JSON.parse(freshDb).result.version;
@@ -495,8 +496,10 @@
           if (newVer && newVer !== oldVer && typeof uploadDb === "function") {
             uploadDb(freshDb);
           }
+          if (smSpools.length > 0) filterSpoolman();
         }
-      } catch (e) {}
+      }).catch(() => {});
+
       var xhr = new XMLHttpRequest();
       xhr.onreadystatechange = function () {
         if (this.readyState == 4) {
@@ -509,7 +512,9 @@
                 const fil = sp.filament || {};
                 const com = (sp.comment || "") + " " + (fil.comment || "");
                 const m = com.match(/(?:Creality\s*DB\s*ID|id)\s*[:=#]\s*(\d{5})/i);
-                let hex = ((fil.color_hex || "FFFFFF") + "").trim().replace(/^#/, "").toUpperCase();
+                let rawHex = (fil.color_hex || (Array.isArray(fil.multi_color_hexes) ? fil.multi_color_hexes[0] : (fil.multi_color_hexes || "").split(",")[0]) || "FFFFFF") + "";
+                let hex = rawHex.trim().replace(/^#/, "").toUpperCase();
+                if (hex.length === 8) hex = hex.substring(0, 6);
                 if (hex.length !== 6) hex = "FFFFFF";
                 smSpools.push({ id: sp.id || 0, vendor: (fil.vendor && fil.vendor.name) ? fil.vendor.name : "Generic", material: fil.material || "PLA", filamentName: fil.name || "PLA", colorHex: hex, initialWeight: sp.initial_weight || 1000, remainingWeight: sp.remaining_weight || 1000, crealityDbId: m ? m[1] : "" });
               }
@@ -806,17 +811,19 @@
         xhr.send();
       });
     }
-        async function mergeSpoolmanIntoDbString(baseJsonStr) {
+          async function mergeSpoolmanIntoDbString(baseJsonStr) {
       const smHost = document.getElementById("spoolman_host").value.trim();
-      if (!smHost) return { json: baseJsonStr, added: 0 };
+      let dbObj = null;
+      try { dbObj = JSON.parse(baseJsonStr); } catch (e) {}
+      const baseTotal = (dbObj && dbObj.result && Array.isArray(dbObj.result.list)) ? dbObj.result.list.length : 0;
+      if (!smHost || !baseTotal) return { json: baseJsonStr, added: 0, updated: 0, total: baseTotal };
       try {
         const res = await fetch("/spoolman");
-        if (!res.ok) return { json: baseJsonStr, added: 0 };
+        if (!res.ok) return { json: baseJsonStr, added: 0, updated: 0, total: baseTotal };
         const arr = await res.json();
-        const dbObj = JSON.parse(baseJsonStr);
-        if (!dbObj.result || !Array.isArray(dbObj.result.list)) return { json: baseJsonStr, added: 0 };
 
         let added = 0;
+        let updated = 0;
         for (const sp of arr) {
           if (sp.archived === true) continue;
           const fil = sp.filament || {};
@@ -824,32 +831,54 @@
           const m = com.match(/(?:Creality\s*DB\s*ID|id)\s*[:=#]\s*(\d{5})/i);
           if (!m) continue;
           const matId = m[1];
-          if (dbObj.result.list.some(x => x && x.base && String(x.base.id) === matId)) continue;
 
           const vendor = (fil.vendor && fil.vendor.name) ? fil.vendor.name : "Generic";
           const fName = fil.name || fil.material || ("ID " + matId);
+          const mType = fil.material || "PLA";
+          const dia = fil.diameter ? String(fil.diameter) : "1.75";
+          const nTemp = fil.settings_extruder_temp ? String(fil.settings_extruder_temp) : "";
+          const bTemp = fil.settings_bed_temp ? String(fil.settings_bed_temp) : "";
+          const dens = fil.density ? String(fil.density) : "";
+
+          const existing = dbObj.result.list.find(x => x && x.base && String(x.base.id) === matId);
+          if (existing) {
+            existing.base = existing.base || {};
+            existing.kvParam = existing.kvParam || {};
+            let changed = false;
+            if (existing.base.brand !== vendor) { existing.base.brand = vendor; changed = true; }
+            if (existing.base.name !== fName) { existing.base.name = fName; changed = true; }
+            if (existing.base.meterialType !== mType) { existing.base.meterialType = mType; changed = true; }
+            if (existing.base.diameter !== dia) { existing.base.diameter = dia; changed = true; }
+            if (nTemp && String(existing.kvParam.nozzle_temperature || "") !== nTemp) { existing.kvParam.nozzle_temperature = nTemp; changed = true; }
+            if (bTemp && String(existing.kvParam.hot_plate_temp || "") !== bTemp) { existing.kvParam.hot_plate_temp = bTemp; changed = true; }
+            if (dens && String(existing.kvParam.filament_density || "") !== dens) { existing.base.density = parseFloat(dens); existing.kvParam.filament_density = dens; changed = true; }
+            if (changed) updated++;
+            continue;
+          }
+
           dbObj.result.list.push({
             base: {
               id: matId,
               brand: vendor,
               name: fName,
-              meterialType: fil.material || "PLA",
-              diameter: fil.diameter ? String(fil.diameter) : "1.75"
+              meterialType: mType,
+              diameter: dia
             },
             kvParam: {
-              nozzle_temperature: fil.settings_extruder_temp ? String(fil.settings_extruder_temp) : "210",
-              hot_plate_temp: fil.settings_bed_temp ? String(fil.settings_bed_temp) : "55",
-              filament_density: fil.density ? String(fil.density) : "1.24"
+              nozzle_temperature: nTemp || "210",
+              hot_plate_temp: bTemp || "55",
+              filament_density: dens || "1.24"
             }
           });
           added++;
         }
-        return { json: JSON.stringify(dbObj), added: added };
+        return { json: JSON.stringify(dbObj), added: added, updated: updated, total: dbObj.result.list.length };
       } catch (e) {
-        return { json: baseJsonStr, added: 0 };
+        return { json: baseJsonStr, added: 0, updated: 0, total: baseTotal };
       }
     }
-          const uploadDbFromPrinter = async () => {
+
+      const uploadDbFromPrinter = async () => {
       const res = await downloadDb();
       if (res.length > 0) {
         document.getElementById("dupload").style.display = "none";
@@ -867,7 +896,7 @@
           if (this.readyState === XMLHttpRequest.DONE) {
             if (this.status === 200) {
               localStorage.removeItem("lastSyncedDbSig");
-              document.getElementById("dstatus").innerHTML = "Printer DB updated (+" + merged.added + " from Spoolman)!";
+              document.getElementById("dstatus").innerHTML = "Printer DB updated (" + merged.total + " items: +" + merged.added + " new, " + merged.updated + " updated)!";
               setTimeout(redirect, 1500);
             } else {
               document.getElementById("pupload").style.display = "block";
@@ -957,7 +986,7 @@
         const upRes = await fetch('/updatedb.html', { method: 'POST', body: formData });
         if (!upRes.ok) throw new Error("Save failed");
 
-        document.getElementById("dstatus").innerHTML = "Spoolman sync complete (" + merged.added + " new item(s) added)!";
+        document.getElementById("dstatus").innerHTML = "Spoolman sync complete (" + merged.added + " new, " + merged.updated + " updated)!";
         setTimeout(redirect, 1500);
       } catch (e) {
         document.getElementById("supload").style.display = "block";
