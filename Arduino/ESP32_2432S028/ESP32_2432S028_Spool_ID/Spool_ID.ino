@@ -371,7 +371,7 @@ bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) 
       int dg = ((tVal >> 8) & 0xFF) - ((cVal >> 8) & 0xFF);
       int db = (tVal & 0xFF) - (cVal & 0xFF);
       cDist = dr*dr + dg*dg + db*db;
-      if (cDist > 3600) return;
+      bool hasLot = (lastTagSerial.length() == 6 && (obj.indexOf("\"lot_nr\":\"" + lastTagSerial + "\"") >= 0 || obj.indexOf("\"lot_nr\": \"" + lastTagSerial + "\"") >= 0)); if (cDist > (hasLot ? 25000 : 3600)) return;
     }
 
     bool idMatch = (matId.length() == 5 && obj.indexOf(matId) >= 0);
@@ -1583,7 +1583,7 @@ void handleSpoolData() {
     File file = LittleFS.open("/spool.ini", "w");
     if (file) { file.print(spoolData); file.close(); }
 
-    dispSpoolId = (linkedSpoolId > 0 && linkedSpoolId < 100000) ? linkedSpoolId : 0; if (dispSpoolId > 0 && lastTagSerial.length() == 6) saveFactorySerialMap(lastTagSerial, dispSpoolId); dispSpoolRemG = -1.0f; if (webServer.hasArg("materialBrand")) dispBrand = webServer.arg("materialBrand");
+    dispSpoolId = (linkedSpoolId > 0 && linkedSpoolId < 100000) ? linkedSpoolId : 0; String snUse = (lastTagSerial.length() == 6) ? lastTagSerial : (spoolData.length() >= 34 ? spoolData.substring(28, 34) : ""); if (dispSpoolId > 0 && snUse.length() == 6) saveFactorySerialMap(snUse, dispSpoolId); dispSpoolRemG = -1.0f; if (webServer.hasArg("materialBrand")) dispBrand = webServer.arg("materialBrand");
     dispType = webServer.hasArg("materialTypeName") ? webServer.arg("materialTypeName") : ("ID: " + webServer.arg("materialType"));
     dispSize = webServer.arg("materialWeight");
     dispColor = materialColor;
