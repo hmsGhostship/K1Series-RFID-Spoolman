@@ -284,9 +284,9 @@ bool lookupSpoolmanByIdCpp(int sid, bool updateNameFromSm = false) {
     dispSpoolRemG = rem;
     String baseSize = dispSize;
     int slashIdx = baseSize.indexOf('/');
-    if (slashIdx >= 0) baseSize = baseSize.substring(slashIdx + 1);
+    if (slashIdx >= 0) baseSize = baseSize.substring(0, slashIdx);
     baseSize.replace(" ", ""); baseSize.toLowerCase();
-    dispSize = String((int)round(rem)) + "g / " + baseSize;
+    dispSize = baseSize + " / " + String((int)round(rem)) + "g";
   }
   if (updateNameFromSm && fName.length() > 0) {
     if (vName.length() > 0) dispBrand = vName;
@@ -392,7 +392,7 @@ bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) 
       String baseSize = dispSize;
       baseSize.replace(" ", "");
       baseSize.toLowerCase();
-      dispSize = String((int)round(foundRemG)) + "g / " + baseSize;
+      dispSize = baseSize + " / " + String((int)round(foundRemG)) + "g";
     }
     Serial.println("Spoolman live match: " + foundBrand + " - " + foundName + " (" + dispSize + ")");
   }
@@ -529,7 +529,7 @@ void updateDisplay() {
     // 2. BRAND (y = 39, H = 38)
     tft.fillRoundRect(10, 39, 204, 38, 6, cardCol);
     tft.drawRoundRect(10, 39, 204, 38, 6, borderCol);
-    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(18, 54); tft.print("BRAND"); if (dispSpoolId > 0) { tft.setTextColor(tft.color565(74, 222, 128)); tft.setCursor(132, 54); tft.print("SM #" + String(dispSpoolId)); }
+    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(18, 54); tft.print("BRAND"); if (dispSpoolId > 0) { String smTag = "SM #" + String(dispSpoolId); int16_t bx1,by1; uint16_t bw,bh; tft.getTextBounds(smTag, 0, 54, &bx1, &by1, &bw, &bh); tft.setTextColor(tft.color565(74, 222, 128)); tft.setCursor(206 - bw, 54); tft.print(smTag); }
     tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(18, 72);
     tft.print(dispBrand.length() > 17 ? dispBrand.substring(0, 16) + ".." : dispBrand);
 
@@ -586,7 +586,7 @@ void updateDisplay() {
     // 2. BRAND (y = 41, H = 42)
     tft.fillRoundRect(8, 41, 224, 42, 6, cardCol);
     tft.drawRoundRect(8, 41, 224, 42, 6, borderCol);
-    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(16, 56); tft.print("BRAND"); if (dispSpoolId > 0) { tft.setTextColor(tft.color565(74, 222, 128)); tft.setCursor(148, 56); tft.print("SM #" + String(dispSpoolId)); }
+    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(16, 56); tft.print("BRAND"); if (dispSpoolId > 0) { String smTag = "SM #" + String(dispSpoolId); int16_t bx1,by1; uint16_t bw,bh; tft.getTextBounds(smTag, 0, 56, &bx1, &by1, &bw, &bh); tft.setTextColor(tft.color565(74, 222, 128)); tft.setCursor(224 - bw, 56); tft.print(smTag); }
     tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(16, 76);
     tft.print(dispBrand.length() > 19 ? dispBrand.substring(0, 18) + ".." : dispBrand);
 
@@ -617,7 +617,7 @@ void updateDisplay() {
     // 6. STATUS BANNER (y = 233, H = 36)
     tft.fillRoundRect(8, 233, 224, 36, 6, statusBgCol);
     if (!isStatusErr && !isStatusOk) tft.drawRoundRect(8, 233, 224, 36, 6, borderCol);
-    String rawM = (dispSpoolId > 0 && !isStatusErr) ? ("SM #" + String(dispSpoolId) + (dispSpoolRemG >= 0.0f ? " (" + String((int)round(dispSpoolRemG)) + "g)" : " | " + dispMsg)) : dispMsg; String m = rawM.length() > 21 ? rawM.substring(0, 20) + ".." : rawM;
+    String m = dispMsg.length() > 21 ? dispMsg.substring(0, 20) + ".." : dispMsg;
     printCenteredInBox(m, 8, 224, 256, &FreeSansBold9pt7b, statusTxtCol);
 
     // 7. TOUCH-BUTTON UNTEN (y = 275, H = 39) -> ersetzt MODE_PIN 0
