@@ -309,7 +309,7 @@
           var configData = this.responseText.split("|-|");
           var smHost = configData.length > 4 ? configData[4].trim() : "";
           document.getElementById("spoolman_host").value = smHost;
-          document.getElementById("smRow").style.display = smHost.length > 0 ? "block" : "none";
+          document.getElementById("activeSpoolBadge").style.display = document.getElementById("smRow").style.display = smHost.length > 0 ? "block" : "none";
           if (configData.length > 3 && configData[3].trim().length > 0) {
             document.getElementById("printer_host").value = configData[3].trim();
             autoSyncPrinterDb();
@@ -1187,7 +1187,7 @@
       </table>
       <br>
       <div id="message"><label class="msg">&nbsp;</label></div>
-      <div id="activeSpoolBadge" onclick="openSpoolmanFiltered()" title="Click to choose spool in Spoolman" style="cursor:pointer; margin:8px auto 2px auto; padding:6px 12px; max-width:360px; border-radius:6px; background:#EEF2FF; border:1px solid #C7D2FE; color:#1E3A8A; font-size:13px; font-weight:600;">Spoolman Spool: Not linked</div>
+      <div id="activeSpoolBadge" onclick="openSpoolmanFiltered()" title="Click to choose spool in Spoolman" style="display:none; cursor:pointer; margin:8px auto 2px auto; padding:6px 12px; max-width:360px; border-radius:6px; background:#EEF2FF; border:1px solid #C7D2FE; color:#1E3A8A; font-size:13px; font-weight:600;">Spoolman Spool: Not linked</div>
       <input type="submit" class="btn" value="Reset" onClick="clearCache()">
       <input id="applyBtn" type="submit" class="btn" value="Apply" onClick="sendData()">
       <input type="button" class="btn" style="background-color:#B71C1C;" value="Erase Tag" onClick="armEraseTag()">
