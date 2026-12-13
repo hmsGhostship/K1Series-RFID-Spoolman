@@ -264,6 +264,40 @@ float extractJsonNumberField(const String &src, const String &key, int searchFro
 
 int dispSpoolId = 0;
 float dispSpoolRemG = -1.0f;
+String lastTagSerial = "";
+
+int lookupFactorySerialMap(const String &sn) {
+  if (sn.length() != 6 || !LittleFS.exists("/factory_map.txt")) return 0;
+  File f = LittleFS.open("/factory_map.txt", "r");
+  if (!f) return 0;
+  String pref = sn + "=";
+  int found = 0;
+  while (f.available()) {
+    String ln = f.readStringUntil('\n'); ln.trim();
+    if (ln.startsWith(pref)) { found = ln.substring(pref.length()).toInt(); break; }
+  }
+  f.close();
+  return found;
+}
+
+void saveFactorySerialMap(const String &sn, int sid) {
+  if (sn.length() != 6 || sid <= 0) return;
+  String out = "";
+  if (LittleFS.exists("/factory_map.txt")) {
+    File f = LittleFS.open("/factory_map.txt", "r");
+    if (f) {
+      String pref = sn + "=";
+      while (f.available()) {
+        String ln = f.readStringUntil('\n'); ln.trim();
+        if (ln.length() > 0 && !ln.startsWith(pref)) out += ln + "\n";
+      }
+      f.close();
+    }
+  }
+  out += sn + "=" + String(sid) + "\n";
+  File wf = LittleFS.open("/factory_map.txt", "w");
+  if (wf) { wf.print(out); wf.close(); }
+}
 
 bool lookupSpoolmanByIdCpp(int sid, bool updateNameFromSm = false) {
   if (sid <= 0 || WiFi.status() != WL_CONNECTED || SPOOLMAN_HOST.length() == 0) return false;
@@ -388,7 +422,7 @@ bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) 
         f.close();
       }
     }
-    if (foundSpoolId > 0) dispSpoolId = foundSpoolId; if (foundRemG >= 0.0f) { dispSpoolRemG = foundRemG;
+    if (foundSpoolId > 0) { dispSpoolId = foundSpoolId; if (lastTagSerial.length() == 6 && lastTagSerial.toInt() >= 100000) saveFactorySerialMap(lastTagSerial, foundSpoolId); } if (foundRemG >= 0.0f) { dispSpoolRemG = foundRemG;
       String baseSize = dispSize;
       baseSize.replace(" ", "");
       baseSize.toLowerCase();
@@ -1392,13 +1426,14 @@ void handleSpoolmanAdd() {
 
   if (http.begin(baseUrl + "/spool")) {
     http.addHeader("Content-Type", "application/json");
-    String sBody = "{\"filament_id\":" + String(filamentId) + ",\"initial_weight\":" + String(weight) + ",\"remaining_weight\":" + String(weight) + ",\"comment\":\"RFID tagged for K2 (Creality DB ID: " + matId + ")\"}";
+    String lotPart = (lastTagSerial.length() == 6 && lastTagSerial.toInt() >= 100000) ? (",\"lot_nr\":\"" + lastTagSerial + "\"") : ""; String sBody = "{\"filament_id\":" + String(filamentId) + ",\"initial_weight\":" + String(weight) + ",\"remaining_weight\":" + String(weight) + lotPart + ",\"comment\":\"RFID tagged for K2 (Creality DB ID: " + matId + ")\"}";
     int c = http.POST(sBody);
     String sResp = http.getString();
     http.end();
     if (c == 200 || c == 201) {
       int newSpoolId = extractFirstId(sResp);
       if (newSpoolId > 0) {
+        dispSpoolId = newSpoolId; dispSpoolRemG = weight; if (lastTagSerial.length() == 6 && lastTagSerial.toInt() >= 100000) saveFactorySerialMap(lastTagSerial, newSpoolId);
         dispMsg = "Spool #" + String(newSpoolId) + " (" + String(weight) + "g)";
         dispMsgColor = tft.color565(46, 125, 50);
         updateDisplay();
@@ -1524,7 +1559,7 @@ void handleSpoolData() {
     File file = LittleFS.open("/spool.ini", "w");
     if (file) { file.print(spoolData); file.close(); }
 
-    dispSpoolId = (linkedSpoolId > 0 && linkedSpoolId < 100000) ? linkedSpoolId : 0; dispSpoolRemG = -1.0f; if (webServer.hasArg("materialBrand")) dispBrand = webServer.arg("materialBrand");
+    dispSpoolId = (linkedSpoolId > 0 && linkedSpoolId < 100000) ? linkedSpoolId : 0; if (dispSpoolId > 0 && lastTagSerial.length() == 6 && lastTagSerial.toInt() >= 100000) saveFactorySerialMap(lastTagSerial, dispSpoolId); dispSpoolRemG = -1.0f; if (webServer.hasArg("materialBrand")) dispBrand = webServer.arg("materialBrand");
     dispType = webServer.hasArg("materialTypeName") ? webServer.arg("materialTypeName") : ("ID: " + webServer.arg("materialType"));
     dispSize = webServer.arg("materialWeight");
     dispColor = materialColor;
