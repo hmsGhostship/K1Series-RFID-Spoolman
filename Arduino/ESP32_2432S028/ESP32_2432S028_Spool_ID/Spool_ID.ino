@@ -1062,6 +1062,10 @@ void loop() {
       String matId = tagStr.substring(12, 17);
       dispColor = tagStr.substring(18, 24);
       dispSize  = lenToWeightCpp(tagStr.substring(24, 28));
+      lastTagSerial = (tagStr.length() >= 34) ? tagStr.substring(28, 34) : "";
+      int tagSid = lastTagSerial.toInt();
+      dispSpoolId = (tagSid > 0 && tagSid < 100000) ? tagSid : lookupFactorySerialMap(lastTagSerial);
+      dispSpoolRemG = -1.0f;
       lookupMaterialInDb(matId);
       spoolData = tagStr;
       dispMsg   = "Read OK (" + matId + ")";
