@@ -284,9 +284,9 @@ bool lookupSpoolmanByIdCpp(int sid, bool updateNameFromSm = false) {
     dispSpoolRemG = rem;
     String baseSize = dispSize;
     int slashIdx = baseSize.indexOf('/');
-    if (slashIdx >= 0) baseSize = baseSize.substring(0, slashIdx);
+    if (slashIdx >= 0) baseSize = baseSize.substring(slashIdx + 1);
     baseSize.replace(" ", ""); baseSize.toLowerCase();
-    dispSize = baseSize + " / " + String((int)round(rem)) + "g";
+    dispSize = String((int)round(rem)) + "g / " + baseSize;
   }
   if (updateNameFromSm && fName.length() > 0) {
     if (vName.length() > 0) dispBrand = vName;
@@ -392,7 +392,7 @@ bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) 
       String baseSize = dispSize;
       baseSize.replace(" ", "");
       baseSize.toLowerCase();
-      dispSize = baseSize + " / " + String((int)round(foundRemG)) + "g";
+      dispSize = String((int)round(foundRemG)) + "g / " + baseSize;
     }
     Serial.println("Spoolman live match: " + foundBrand + " - " + foundName + " (" + dispSize + ")");
   }
