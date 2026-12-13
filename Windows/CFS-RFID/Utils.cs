@@ -1,4 +1,4 @@
-﻿using Newtonsoft.Json;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Renci.SshNet;
 using SixLabors.ImageSharp;
@@ -1122,7 +1122,7 @@ namespace CFS_RFID
 
 
 
-        public static string SmAddSpool(string host, int port, string materialID, string hexColor, string colorName, int weightGrams, string printerType)
+        public static string SmAddSpool(string host, int port, string materialID, string hexColor, string colorName, int weightGrams, string printerType, string lotNr = "")
         {
             string baseUrl = string.Format("http://{0}:{1}/api/v1", host, port);
             try
@@ -1169,7 +1169,7 @@ namespace CFS_RFID
                         int vIdCheck = (f["vendor"] != null && f["vendor"].Type != JTokenType.Null)
                                        ? (int)f["vendor"]["id"] : -1;
 
-                        if (vIdCheck == vendorId && string.Equals(f["name"].ToString(), filamentName, StringComparison.OrdinalIgnoreCase))
+                        string fHex = (f["color_hex"] != null ? f["color_hex"].ToString().Replace("#", "") : ""); if (vIdCheck == vendorId && string.Equals(f["name"].ToString(), filamentName, StringComparison.OrdinalIgnoreCase) && string.Equals(fHex, hexColor.Replace("#", ""), StringComparison.OrdinalIgnoreCase))
                         {
                             filamentId = (int)f["id"];
                             break;
@@ -1214,6 +1214,7 @@ namespace CFS_RFID
                         filament_id = filamentId,
                         initial_weight = weightGrams,
                         remaining_weight = weightGrams,
+                        lot_nr = string.IsNullOrWhiteSpace(lotNr) ? null : lotNr.Trim(),
                         comment = "Creality DB ID: " + materialID + " | RFID tagged for " + printerType
                     };
                     string sBody = JsonConvert.SerializeObject(sBodyObj);

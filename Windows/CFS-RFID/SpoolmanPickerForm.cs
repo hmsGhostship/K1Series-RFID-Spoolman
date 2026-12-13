@@ -19,7 +19,7 @@ namespace CFS_RFID
         public string ColorHex { get; set; }
         public double InitialWeight { get; set; }
         public double RemainingWeight { get; set; }
-        public string CrealityDbId { get; set; }
+        public string CrealityDbId { get; set; } public string LotNr { get; set; }
         public string DisplayText => $"#{Id} {Vendor} - {FilamentName} ({Material}) #{ColorHex} ({Math.Round(RemainingWeight)}g)" + (string.IsNullOrEmpty(CrealityDbId) ? "" : $" [ID:{CrealityDbId}]");
     }
 

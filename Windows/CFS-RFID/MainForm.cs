@@ -419,7 +419,7 @@ namespace CFS_RFID
                                     Application.DoEvents();
                                 }
                                 MaterialColor = tagData.Substring(18, 6);
-                                string length = tagData.Substring(24, 4); int tagSid = 0; if (int.TryParse(tagData.Substring(28, 6), out tagSid) && tagSid > 0 && tagSid < 100000) LookupSpoolmanByIdAsync(tagSid); else SetActiveSpoolmanSpool(0, null);
+                                string length = tagData.Substring(24, 4); _lastReadTagSerial = tagData.Substring(28, 6); _lastReadReserve = (tagData.Length >= 40 ? tagData.Substring(34, 6).ToUpperInvariant() : ""); int tagSid = 0; int.TryParse(_lastReadTagSerial, out tagSid); bool isCustomSm = (_lastReadReserve == "534D00" && tagSid > 0 && tagSid < 100000) || (tagSid > 1 && tagSid < 100000); if (isCustomSm) LookupSpoolmanByIdAsync(tagSid); else SetActiveSpoolmanSpool(0, null);
                                 btnColor.BackColor = ColorTranslator.FromHtml("#" + MaterialColor);
                                 int wIdx = materialWeight.FindStringExact(GetMaterialWeight(length));
                                 if (wIdx != -1) { materialWeight.SelectedIndex = wIdx; MaterialWeight = materialWeight.SelectedItem.ToString(); }
@@ -478,7 +478,7 @@ namespace CFS_RFID
             string vendorId = "0276";
             string color = "0" + Color;
             string serialNum = (_activeSpoolmanId > 0 && _activeSpoolmanId < 100000) ? _activeSpoolmanId.ToString("D6") : "000001";
-            string reserve = "00000000000000";
+            string reserve = (_activeSpoolmanId > 0 && _activeSpoolmanId < 100000) ? "534D0000000000" : "00000000000000";
             string tagData = "AB124" + vendorId + "A2" + filamentId + color + Length + serialNum + reserve + printerModel.Text;
             string paddedData = tagData.PadRight(96, ' ');
             byte[] fullDataBytes = Encoding.UTF8.GetBytes(paddedData);
@@ -987,7 +987,7 @@ namespace CFS_RFID
         }
 
         private Label lblSpoolStatus;
-        private int _activeSpoolmanId = 0;
+        private int _activeSpoolmanId = 0; private string _lastReadTagSerial = ""; private string _lastReadReserve = "";
         private List<SpoolmanItem> _smCache = null;
         private DateTime _smCacheTime = DateTime.MinValue;
         private int _smCheckGen = 0;
@@ -1017,7 +1017,7 @@ namespace CFS_RFID
                     var m = System.Text.RegularExpressions.Regex.Match(com, @"(?:Creality\s*DB\s*ID|id)\s*[:=#]\s*(\d{5})", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                     string hex = (fil?["color_hex"]?.ToString() ?? "FFFFFF").Trim().TrimStart('#').ToUpperInvariant();
                     if (hex.Length >= 6) hex = hex.Substring(0, 6);
-                    list.Add(new SpoolmanItem { Id = sp["id"]?.Value<int>() ?? 0, Vendor = fil?["vendor"]?["name"]?.ToString() ?? "Generic", Material = fil?["material"]?.ToString() ?? "PLA", FilamentName = fil?["name"]?.ToString() ?? "PLA", ColorHex = hex, InitialWeight = sp["initial_weight"]?.Value<double>() ?? 1000, RemainingWeight = sp["remaining_weight"]?.Value<double>() ?? 1000, CrealityDbId = m.Success ? m.Groups[1].Value : "" });
+                    list.Add(new SpoolmanItem { Id = sp["id"]?.Value<int>() ?? 0, Vendor = fil?["vendor"]?["name"]?.ToString() ?? "Generic", Material = fil?["material"]?.ToString() ?? "PLA", FilamentName = fil?["name"]?.ToString() ?? "PLA", ColorHex = hex, InitialWeight = sp["initial_weight"]?.Value<double>() ?? 1000, RemainingWeight = sp["remaining_weight"]?.Value<double>() ?? 1000, CrealityDbId = m.Success ? m.Groups[1].Value : "", LotNr = (sp["lot_nr"]?.ToString() ?? "").Trim() });
                 }
                 _smCache = list; _smCacheTime = DateTime.UtcNow; return list;
             }
@@ -1058,6 +1058,7 @@ namespace CFS_RFID
                     SetActiveSpoolmanSpool(0, "Spoolman: Not found yet\nUse \"Add to Spoolman\"");
                     return;
                 }
+                if (!string.IsNullOrEmpty(_lastReadTagSerial) && _lastReadReserve != "534D00") { var lotHit = typeMatches.Find(sp => sp.LotNr == _lastReadTagSerial && ColorDistSq(sp.ColorHex, wantHex) <= 400); if (lotHit != null) { SetActiveSpoolmanSpool(lotHit.Id, $"{lotHit.Vendor} {lotHit.FilamentName} | {Math.Round(lotHit.RemainingWeight)}g left"); return; } }
                 typeMatches.Sort((a, b) => ColorDistSq(a.ColorHex, wantHex).CompareTo(ColorDistSq(b.ColorHex, wantHex)));
                 var close = typeMatches.FindAll(sp => ColorDistSq(sp.ColorHex, wantHex) <= 400); var near = typeMatches.FindAll(sp => ColorDistSq(sp.ColorHex, wantHex) <= 10000);
                 if (close.Count == 1 && near.Count == 1)
@@ -1152,7 +1153,7 @@ namespace CFS_RFID
                     }
                     Toast.Show(this, "Adding spool", Toast.LENGTH_SHORT);
                     Task.Run(() => {
-                        return SmAddSpool(Settings.GetSetting("SmHost", String.Empty), Settings.GetSetting("SmPort", 7912), MaterialID, MaterialColor, colorName, GetMaterialIntWeight(MaterialWeight), pType);
+                        return SmAddSpool(Settings.GetSetting("SmHost", String.Empty), Settings.GetSetting("SmPort", 7912), MaterialID, MaterialColor, colorName, GetMaterialIntWeight(MaterialWeight), pType, _lastReadTagSerial);
                     }).ContinueWith(t => {
                         this.Invoke((MethodInvoker)delegate {
                             Toast.Show(this, t.Result, Toast.LENGTH_SHORT, t.Result.ToLower().StartsWith("error")); var m = System.Text.RegularExpressions.Regex.Match(t.Result ?? "", @"Spool\s*#(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase); if (m.Success && int.TryParse(m.Groups[1].Value, out int nid)) { _smCache = null; LookupSpoolmanByIdAsync(nid); }
