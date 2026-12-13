@@ -363,7 +363,16 @@ bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) 
     if (filPos < 0) return;
     String cHex = extractJsonStringField(obj, "color_hex", filPos);
     cHex.replace("#", ""); cHex.toUpperCase();
-    if (targetHex.length() == 6 && cHex != targetHex) return;
+    int cDist = 0;
+    if (targetHex.length() == 6 && cHex.length() == 6) {
+      long tVal = strtol(targetHex.c_str(), NULL, 16);
+      long cVal = strtol(cHex.c_str(), NULL, 16);
+      int dr = ((tVal >> 16) & 0xFF) - ((cVal >> 16) & 0xFF);
+      int dg = ((tVal >> 8) & 0xFF) - ((cVal >> 8) & 0xFF);
+      int db = (tVal & 0xFF) - (cVal & 0xFF);
+      cDist = dr*dr + dg*dg + db*db;
+      if (cDist > 3600) return;
+    }
 
     bool idMatch = (matId.length() == 5 && obj.indexOf(matId) >= 0);
     String vName = "";
