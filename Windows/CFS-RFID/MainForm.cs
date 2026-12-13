@@ -1066,11 +1066,13 @@ namespace CFS_RFID
                     var sp = close[0];
                     SetActiveSpoolmanSpool(sp.Id, $"{sp.Vendor} {sp.FilamentName} | {Math.Round(sp.RemainingWeight)}g left");
                 }
-                else if (near.Count > 0) { close = near; } if (false)
+                else if (near.Count > 0)
                 {
+                    close = near;
                     close.Sort((a, b) => a.RemainingWeight.CompareTo(b.RemainingWeight));
                     var best = close[0];
-                    SetActiveSpoolmanSpool(best.Id, $"{Math.Round(best.RemainingWeight)}g left + {close.Count - 1} more (click to pick)", true);
+                    string extraTxt = close.Count > 1 ? $" + {close.Count - 1} more (click to pick)" : "";
+                    SetActiveSpoolmanSpool(best.Id, $"{best.Vendor} {best.FilamentName} | {Math.Round(best.RemainingWeight)}g left{extraTxt}", close.Count > 1);
                 }
                 else
                 {
