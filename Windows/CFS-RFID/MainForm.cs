@@ -759,7 +759,7 @@ namespace CFS_RFID
 
             string matId = (MaterialID ?? "").Trim(), vTxt = (vendorName.Text ?? "").Trim(), mTxt = (materialName.Text ?? "").Trim();
             var matching = all.FindAll(sp =>
-                (!string.IsNullOrEmpty(matId) && sp.CrealityDbId == matId) ||
+                (!string.IsNullOrEmpty(matId) && sp.CrealityDbId == matId && (string.Equals(vTxt, "Generic", StringComparison.OrdinalIgnoreCase) || string.Equals(sp.Vendor, vTxt, StringComparison.OrdinalIgnoreCase))) ||
                 (string.Equals(sp.Vendor, vTxt, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(mTxt) && (string.Equals(sp.FilamentName, mTxt, StringComparison.OrdinalIgnoreCase) || sp.FilamentName.IndexOf(mTxt, StringComparison.OrdinalIgnoreCase) >= 0 || mTxt.IndexOf(sp.FilamentName, StringComparison.OrdinalIgnoreCase) >= 0))
             );
             var otherHexes = new List<string>();
@@ -1050,7 +1050,7 @@ namespace CFS_RFID
                 string matId = (MaterialID ?? "").Trim(), vTxt = (vendorName.Text ?? "").Trim(), mTxt = (materialName.Text ?? "").Trim(), wantHex = (MaterialColor ?? "").Trim().TrimStart('#').ToUpperInvariant();
                 var all = await FetchSpoolmanItemsAsync(); if (gen != _smCheckGen) return;
                 var typeMatches = all.FindAll(sp =>
-                    (!string.IsNullOrEmpty(matId) && sp.CrealityDbId == matId) ||
+                    (!string.IsNullOrEmpty(matId) && sp.CrealityDbId == matId && (string.Equals(vTxt, "Generic", StringComparison.OrdinalIgnoreCase) || string.Equals(sp.Vendor, vTxt, StringComparison.OrdinalIgnoreCase))) ||
                     (string.Equals(sp.Vendor, vTxt, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(mTxt) && (string.Equals(sp.FilamentName, mTxt, StringComparison.OrdinalIgnoreCase) || sp.FilamentName.IndexOf(mTxt, StringComparison.OrdinalIgnoreCase) >= 0 || mTxt.IndexOf(sp.FilamentName, StringComparison.OrdinalIgnoreCase) >= 0))
                 );
                 if (typeMatches.Count == 0)
