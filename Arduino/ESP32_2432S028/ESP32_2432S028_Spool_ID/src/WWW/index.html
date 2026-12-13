@@ -1285,12 +1285,23 @@
   </center>
   <dialog id="smColorDialog">
     <center>
-      <div class="main" style="max-width:440px; padding:16px;">
-        <div style="font-weight:bold; font-size:15px; margin-bottom:8px;">Spoolman-Farbe waehlen</div>
-        <div id="smColorList" style="max-height:55vh; min-height:260px; overflow-y:auto; text-align:left; font-size:14px;"></div>
-        <div style="margin-top:10px; display:flex; gap:8px; justify-content:center;">
-          <input type="button" class="btn" style="background-color:#1976D2; padding:8px 14px; font-size:13px;" value="Neue Farbe (Farbpalette)..." onclick="openNativeColorPicker()">
-          <input type="button" class="btn" style="background-color:#64748B; padding:8px 14px; font-size:13px;" value="Abbrechen" onclick="document.getElementById('smColorDialog').close()">
+      <div class="main">
+        <table style="width:92%; max-width:460px;">
+          <tr>
+            <td style="vertical-align:bottom;"><label style="display:block; text-align:left;">Spoolman-Farbe waehlen</label></td>
+            <td>
+              <div style="display:flex; justify-content:flex-end; padding-top:8px;">
+                <div onClick="document.getElementById('smColorDialog').close();" title="Home" style="cursor:pointer; text-align:center; color:#0047AB;">
+                  <svg xmlns="http://w3.org" height="28px" viewBox="0 0 24 24" width="28px"><path d="M0 0h24v24H0z" fill="none"/><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+                  <div style="font-size:11px; margin-top:-4px;">Home</div>
+                </div>
+              </div>
+            </td>
+          </tr>
+        </table>
+        <div id="smColorList" class="sm-list"></div>
+        <div style="margin-top:8px;">
+          <input type="button" class="btn" style="background-color:#1976D2; padding:10px 18px; font-size:14px;" value="Neue Farbe (Farbpalette)..." onclick="openNativeColorPicker()">
         </div>
       </div>
     </center>
