@@ -262,7 +262,44 @@ float extractJsonNumberField(const String &src, const String &key, int searchFro
   return numStr.length() > 0 ? numStr.toFloat() : -1.0f;
 }
 
+int dispSpoolId = 0;
+float dispSpoolRemG = -1.0f;
+
+bool lookupSpoolmanByIdCpp(int sid, bool updateNameFromSm = false) {
+  if (sid <= 0 || WiFi.status() != WL_CONNECTED || SPOOLMAN_HOST.length() == 0) return false;
+  WiFiClient client; HTTPClient http; http.setTimeout(2000);
+  if (!http.begin(client, getSpoolmanBaseUrl() + "/api/v1/spool/" + String(sid))) return false;
+  int code = http.GET();
+  if (code != 200) { http.end(); return false; }
+  String body = http.getString();
+  http.end();
+  float rem = extractJsonNumberField(body, "remaining_weight", 0);
+  int filPos = body.indexOf("\"filament\"");
+  int basePos = (filPos >= 0) ? filPos : 0;
+  String fName = extractJsonStringField(body, "name", basePos);
+  int venPos = body.indexOf("\"vendor\"", basePos);
+  String vName = (venPos >= 0) ? extractJsonStringField(body, "name", venPos) : "";
+  dispSpoolId = sid;
+  if (rem >= 0.0f) {
+    dispSpoolRemG = rem;
+    String baseSize = dispSize;
+    int slashIdx = baseSize.indexOf('/');
+    if (slashIdx >= 0) baseSize = baseSize.substring(slashIdx + 1);
+    baseSize.replace(" ", ""); baseSize.toLowerCase();
+    dispSize = String((int)round(rem)) + "g / " + baseSize;
+  }
+  if (updateNameFromSm && fName.length() > 0) {
+    if (vName.length() > 0) dispBrand = vName;
+    dispType = fName;
+  }
+  return true;
+}
+
 bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) {
+  dispSpoolRemG = -1.0f;
+  if (dispSpoolId > 0 && lookupSpoolmanByIdCpp(dispSpoolId, updateNameFromSm)) return true;
+  if (WiFi.status() != WL_CONNECTED) return false;
+  if (SPOOLMAN_HOST.length() == 0) return false;
   if (WiFi.status() != WL_CONNECTED) return false;
   if (SPOOLMAN_HOST.length() == 0) return false;
 
@@ -283,7 +320,7 @@ bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) 
   bool matched = false;
   String foundBrand = "Generic";
   String foundName  = "ID " + matId;
-  float foundRemG   = -1.0f;
+  float foundRemG   = -1.0f; int foundSpoolId = 0;
   String targetHex  = dispColor;
   targetHex.toUpperCase();
 
@@ -297,7 +334,7 @@ bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) 
       prefix.toLowerCase();
       if (prefix.indexOf("id") >= 0) {
         int objStart = win.lastIndexOf("\"remaining_weight\"", idPos);
-        if (objStart < 0) objStart = max(0, idPos - 500);
+        if (objStart < 0) objStart = max(0, idPos - 500); int spObjStart = win.lastIndexOf("{\"id\":", objStart); if (spObjStart < 0) spObjStart = max(0, objStart - 120); float sidF = extractJsonNumberField(win, "id", spObjStart);
         float rem = extractJsonNumberField(win, "remaining_weight", objStart);
         int filPos = win.indexOf("\"filament\"", objStart);
         int basePos = (filPos >= 0) ? filPos : objStart;
@@ -310,7 +347,7 @@ bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) 
 
         if (!matched || (targetHex.length() == 6 && cHex == targetHex)) {
           matched = true;
-          if (rem >= 0.0f) foundRemG = rem;
+          if (sidF > 0.0f && sidF < 100000.0f) foundSpoolId = (int)round(sidF); if (rem >= 0.0f) foundRemG = rem;
           if (fName.length() > 0) foundName = fName;
           if (vName.length() > 0) foundBrand = vName;
           if (targetHex.length() == 6 && cHex == targetHex) return true;
@@ -351,7 +388,7 @@ bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) 
         f.close();
       }
     }
-    if (foundRemG >= 0.0f) {
+    if (foundSpoolId > 0) dispSpoolId = foundSpoolId; if (foundRemG >= 0.0f) { dispSpoolRemG = foundRemG;
       String baseSize = dispSize;
       baseSize.replace(" ", "");
       baseSize.toLowerCase();
@@ -492,7 +529,7 @@ void updateDisplay() {
     // 2. BRAND (y = 39, H = 38)
     tft.fillRoundRect(10, 39, 204, 38, 6, cardCol);
     tft.drawRoundRect(10, 39, 204, 38, 6, borderCol);
-    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(18, 54); tft.print("BRAND");
+    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(18, 54); tft.print("BRAND"); if (dispSpoolId > 0) { tft.setTextColor(tft.color565(74, 222, 128)); tft.setCursor(132, 54); tft.print("SM #" + String(dispSpoolId)); }
     tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(18, 72);
     tft.print(dispBrand.length() > 17 ? dispBrand.substring(0, 16) + ".." : dispBrand);
 
@@ -549,7 +586,7 @@ void updateDisplay() {
     // 2. BRAND (y = 41, H = 42)
     tft.fillRoundRect(8, 41, 224, 42, 6, cardCol);
     tft.drawRoundRect(8, 41, 224, 42, 6, borderCol);
-    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(16, 56); tft.print("BRAND");
+    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(16, 56); tft.print("BRAND"); if (dispSpoolId > 0) { tft.setTextColor(tft.color565(74, 222, 128)); tft.setCursor(148, 56); tft.print("SM #" + String(dispSpoolId)); }
     tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(16, 76);
     tft.print(dispBrand.length() > 19 ? dispBrand.substring(0, 18) + ".." : dispBrand);
 
@@ -1486,7 +1523,7 @@ void handleSpoolData() {
     File file = LittleFS.open("/spool.ini", "w");
     if (file) { file.print(spoolData); file.close(); }
 
-    if (webServer.hasArg("materialBrand")) dispBrand = webServer.arg("materialBrand");
+    dispSpoolId = (linkedSpoolId > 0 && linkedSpoolId < 100000) ? linkedSpoolId : 0; dispSpoolRemG = -1.0f; if (webServer.hasArg("materialBrand")) dispBrand = webServer.arg("materialBrand");
     dispType = webServer.hasArg("materialTypeName") ? webServer.arg("materialTypeName") : ("ID: " + webServer.arg("materialType"));
     dispSize = webServer.arg("materialWeight");
     dispColor = materialColor;
