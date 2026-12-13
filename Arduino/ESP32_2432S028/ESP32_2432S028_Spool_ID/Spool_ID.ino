@@ -422,7 +422,7 @@ bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) 
         f.close();
       }
     }
-    if (foundSpoolId > 0) { dispSpoolId = foundSpoolId; if (lastTagSerial.length() == 6 && lastTagSerial.toInt() >= 100000) saveFactorySerialMap(lastTagSerial, foundSpoolId); } if (foundRemG >= 0.0f) { dispSpoolRemG = foundRemG;
+    if (foundSpoolId > 0) { dispSpoolId = foundSpoolId; if (lastTagSerial.length() == 6) saveFactorySerialMap(lastTagSerial, foundSpoolId); } if (foundRemG >= 0.0f) { dispSpoolRemG = foundRemG;
       String baseSize = dispSize;
       baseSize.replace(" ", "");
       baseSize.toLowerCase();
@@ -1063,8 +1063,7 @@ void loop() {
       dispColor = tagStr.substring(18, 24);
       dispSize  = lenToWeightCpp(tagStr.substring(24, 28));
       lastTagSerial = (tagStr.length() >= 34) ? tagStr.substring(28, 34) : "";
-      int tagSid = lastTagSerial.toInt();
-      dispSpoolId = (tagSid > 0 && tagSid < 100000) ? tagSid : lookupFactorySerialMap(lastTagSerial);
+      String tagRes = (tagStr.length() >= 40) ? tagStr.substring(34, 40) : ""; int tagSid = lastTagSerial.toInt(); bool isCustomSmTag = (tagRes == "534D00" && tagSid > 0 && tagSid < 100000); dispSpoolId = isCustomSmTag ? tagSid : lookupFactorySerialMap(lastTagSerial);
       dispSpoolRemG = -1.0f;
       lookupMaterialInDb(matId);
       spoolData = tagStr;
@@ -1430,7 +1429,7 @@ void handleSpoolmanAdd() {
 
   if (http.begin(baseUrl + "/spool")) {
     http.addHeader("Content-Type", "application/json");
-    String lotPart = (lastTagSerial.length() == 6 && lastTagSerial.toInt() >= 100000) ? (",\"lot_nr\":\"" + lastTagSerial + "\"") : ""; String sBody = "{\"filament_id\":" + String(filamentId) + ",\"initial_weight\":" + String(weight) + ",\"remaining_weight\":" + String(weight) + lotPart + ",\"comment\":\"RFID tagged for K2 (Creality DB ID: " + matId + ")\"}";
+    String lotPart = (lastTagSerial.length() == 6) ? (",\"lot_nr\":\"" + lastTagSerial + "\"") : ""; String sBody = "{\"filament_id\":" + String(filamentId) + ",\"initial_weight\":" + String(weight) + ",\"remaining_weight\":" + String(weight) + lotPart + ",\"comment\":\"RFID tagged for K2 (Creality DB ID: " + matId + ")\"}";
     int c = http.POST(sBody);
     String sResp = http.getString();
     http.end();
@@ -1558,12 +1557,12 @@ void handleSpoolData() {
       snprintf(sBuf, sizeof(sBuf), "%06d", linkedSpoolId);
       serialNum = String(sBuf);
     }
-    String reserve = "000000";
+    String reserve = (linkedSpoolId > 0 && linkedSpoolId < 100000) ? "534D00" : "000000";
     spoolData = "AB124" + vendorId + "A2" + filamentId + color + filamentLen + serialNum + reserve + "00000000";
     File file = LittleFS.open("/spool.ini", "w");
     if (file) { file.print(spoolData); file.close(); }
 
-    dispSpoolId = (linkedSpoolId > 0 && linkedSpoolId < 100000) ? linkedSpoolId : 0; if (dispSpoolId > 0 && lastTagSerial.length() == 6 && lastTagSerial.toInt() >= 100000) saveFactorySerialMap(lastTagSerial, dispSpoolId); dispSpoolRemG = -1.0f; if (webServer.hasArg("materialBrand")) dispBrand = webServer.arg("materialBrand");
+    dispSpoolId = (linkedSpoolId > 0 && linkedSpoolId < 100000) ? linkedSpoolId : 0; if (dispSpoolId > 0 && lastTagSerial.length() == 6) saveFactorySerialMap(lastTagSerial, dispSpoolId); dispSpoolRemG = -1.0f; if (webServer.hasArg("materialBrand")) dispBrand = webServer.arg("materialBrand");
     dispType = webServer.hasArg("materialTypeName") ? webServer.arg("materialTypeName") : ("ID: " + webServer.arg("materialType"));
     dispSize = webServer.arg("materialWeight");
     dispColor = materialColor;
