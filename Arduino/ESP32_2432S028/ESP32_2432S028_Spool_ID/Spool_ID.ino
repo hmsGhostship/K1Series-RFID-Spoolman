@@ -691,7 +691,7 @@ void setup() {
   pinMode(MODE_PIN, INPUT_PULLUP);
   lastHwState = digitalRead(MODE_PIN);
 
-  LittleFS.begin(true);
+  LittleFS.begin(true); if (LittleFS.exists("/factory_map.txt")) { File tf = LittleFS.open("/factory_map.txt", "r"); String ts = tf ? tf.readString() : ""; if (tf) tf.close(); if (ts.indexOf("=1\n") >= 0 || ts.indexOf("=1\r") >= 0) LittleFS.remove("/factory_map.txt"); }
   loadConfig();
   updateDisplay();
   beepMode(!isWriteActive());
@@ -1441,7 +1441,7 @@ void handleSpoolmanAdd() {
     String sResp = http.getString();
     http.end();
     if (c == 200 || c == 201) {
-      int newSpoolId = extractFirstId(sResp);
+      int regP = sResp.indexOf("\"registered\""); int idP = (regP >= 0) ? sResp.lastIndexOf("\"id\"", regP) : 0; int newSpoolId = (idP >= 0) ? (int)round(extractJsonNumberField(sResp, "id", idP)) : extractFirstId(sResp);
       if (newSpoolId > 0) {
         dispSpoolId = newSpoolId; dispSpoolRemG = weight; if (lastTagSerial.length() == 6 && lastTagSerial.toInt() >= 100000) saveFactorySerialMap(lastTagSerial, newSpoolId);
         dispMsg = "Spool #" + String(newSpoolId) + " (" + String(weight) + "g)";
