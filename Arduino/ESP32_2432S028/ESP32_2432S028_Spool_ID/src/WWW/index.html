@@ -228,8 +228,7 @@
         setActiveSpoolmanSpool(0, "");
         const mKey = matId + "_" + raw.substring(18, 24).toUpperCase() + "_" + serialNumStr;
         fetch("/factory_map").then(r => r.ok ? r.text() : "").then(txt => {
-          const line = txt.split(/\r?\n/).find(l => l.startsWith(mKey + "="));
-          const mSid = line ? parseInt(line.split("=")[1], 10) : 0;
+          const lines = txt.split(/\r?\n/); const line = lines.find(l => l.startsWith(mKey + "=")); const actLine = lines.find(l => l.startsWith("ACTIVE=")); const mSid = line ? parseInt(line.split("=")[1], 10) : (actLine ? parseInt(actLine.split("=")[1], 10) : 0);
           if (mSid > 0) { setActiveSpoolmanSpool(mSid, "factory tag"); lookupSpoolBySerialId(mSid); }
         }).catch(() => {});
       }

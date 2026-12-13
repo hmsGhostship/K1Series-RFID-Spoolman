@@ -264,12 +264,12 @@ float extractJsonNumberField(const String &src, const String &key, int searchFro
 
 int dispSpoolId = 0;
 float dispSpoolRemG = -1.0f;
-String lastTagSerial = ""; String lastTagMatId = "";
+String lastTagSerial = ""; String lastTagMatId = ""; String lastTagColor = "";
 
 int lookupFactorySerialMap(const String &sn) {
   if (sn.length() != 6 || !LittleFS.exists("/factory_map.txt")) return 0;
   File f = LittleFS.open("/factory_map.txt", "r");
-  if (!f) return 0; String cUp0 = dispColor; cUp0.replace("#",""); cUp0.toUpperCase(); String mKey = (lastTagMatId.length() == 5 ? lastTagMatId : (spoolData.length() >= 17 ? spoolData.substring(12, 17) : "")) + "_" + cUp0 + "_" + sn;
+  if (!f) return 0; String cUp0 = (lastTagColor.length() == 6 ? lastTagColor : dispColor); cUp0.replace("#",""); cUp0.toUpperCase(); String mKey = (lastTagMatId.length() == 5 ? lastTagMatId : (spoolData.length() >= 17 ? spoolData.substring(12, 17) : "")) + "_" + cUp0 + "_" + sn;
   String pref = mKey + "=";
   int found = 0;
   while (f.available()) {
@@ -281,7 +281,7 @@ int lookupFactorySerialMap(const String &sn) {
 }
 
 void saveFactorySerialMap(const String &sn, int sid) {
-  if (sn.length() != 6 || sid <= 0) return; String cUp0 = dispColor; cUp0.replace("#",""); cUp0.toUpperCase(); String mKey = (lastTagMatId.length() == 5 ? lastTagMatId : (spoolData.length() >= 17 ? spoolData.substring(12, 17) : "")) + "_" + cUp0 + "_" + sn;
+  if (sn.length() != 6 || sid <= 0) return; String cUp0 = (lastTagColor.length() == 6 ? lastTagColor : dispColor); cUp0.replace("#",""); cUp0.toUpperCase(); String mKey = (lastTagMatId.length() == 5 ? lastTagMatId : (spoolData.length() >= 17 ? spoolData.substring(12, 17) : "")) + "_" + cUp0 + "_" + sn;
   String out = "";
   if (LittleFS.exists("/factory_map.txt")) {
     File f = LittleFS.open("/factory_map.txt", "r");
@@ -763,7 +763,7 @@ void setup() {
   }
 
   if (spoolData.length() >= 34) { unsigned long wMs = millis(); while (WiFi.status() != WL_CONNECTED && millis() - wMs < 4000) delay(100); lookupSpoolmanDirectCpp(spoolData.substring(12, 17), dispType.startsWith("ID:")); updateDisplay(); }
-  webServer.on("/factory_map", HTTP_GET, []() { if (LittleFS.exists("/factory_map.txt")) { File f = LittleFS.open("/factory_map.txt", "r"); if (f) { webServer.streamFile(f, "text/plain"); f.close(); return; } } webServer.send(200, "text/plain", ""); });
+  webServer.on("/factory_map", HTTP_GET, []() { String res = "ACTIVE=" + String(dispSpoolId) + "\n"; if (LittleFS.exists("/factory_map.txt")) { File f = LittleFS.open("/factory_map.txt", "r"); if (f) { res += f.readString(); f.close(); } } webServer.send(200, "text/plain", res); });
   webServer.on("/config", HTTP_GET, handleConfig);
   webServer.on("/index.html", HTTP_GET, handleIndex);
   webServer.on("/", HTTP_GET, handleIndex);
@@ -1075,7 +1075,7 @@ void loop() {
 
     if (readOk && tagStr.length() >= 28) {
       String matId = tagStr.substring(12, 17); lastTagMatId = matId;
-      dispColor = tagStr.substring(18, 24);
+      dispColor = tagStr.substring(18, 24); lastTagColor = dispColor; lastTagColor.replace("#",""); lastTagColor.toUpperCase();
       dispSize  = lenToWeightCpp(tagStr.substring(24, 28));
       lastTagSerial = (tagStr.length() >= 34) ? tagStr.substring(28, 34) : "";
       String tagRes = (tagStr.length() >= 40) ? tagStr.substring(34, 40) : "";
