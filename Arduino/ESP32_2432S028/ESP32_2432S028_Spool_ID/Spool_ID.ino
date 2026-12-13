@@ -379,12 +379,14 @@ bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) 
         cHex.replace("#", "");
         cHex.toUpperCase();
 
-        bool needsSn = (lastTagSerial.length() == 6 && dispSpoolId == 0); bool snOk = (!needsSn || (regPos >= 0 && win.indexOf(lastTagSerial, spObjStart) >= 0 && targetHex.length() == 6 && cHex == targetHex)); if (snOk && (!matched || (targetHex.length() == 6 && cHex == targetHex))) {
+        int candSid = (sidF > 0.0f && sidF < 100000.0f) ? (int)round(sidF) : 0;
+        bool hexOk = (targetHex.length() == 6 && cHex == targetHex);
+        if (hexOk && (!matched || (candSid > 0 && (foundSpoolId == 0 || candSid < foundSpoolId)))) {
           matched = true;
-          if (sidF > 0.0f && sidF < 100000.0f) foundSpoolId = (int)round(sidF); if (rem >= 0.0f) foundRemG = rem;
+          if (candSid > 0) foundSpoolId = candSid;
+          if (rem >= 0.0f) foundRemG = rem;
           if (fName.length() > 0) foundName = fName;
           if (vName.length() > 0) foundBrand = vName;
-          return true;
         }
       }
     }
