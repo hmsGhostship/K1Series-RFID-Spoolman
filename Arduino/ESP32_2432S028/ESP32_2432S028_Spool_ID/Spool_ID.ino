@@ -714,6 +714,7 @@ void setup() {
     MDNS.begin(mdnsHost.c_str());
   }
 
+  if (spoolData.length() >= 34) { lookupSpoolmanDirectCpp(spoolData.substring(12, 17), false); updateDisplay(); }
   webServer.on("/config", HTTP_GET, handleConfig);
   webServer.on("/index.html", HTTP_GET, handleIndex);
   webServer.on("/", HTTP_GET, handleIndex);
@@ -1590,6 +1591,29 @@ void loadConfig() {
       while (file.available()) iniData += (char)file.read();
       file.close();
       spoolData = iniData;
+      if (spoolData.length() >= 34) {
+        String bMatId = spoolData.substring(12, 17);
+        dispColor = spoolData.substring(18, 24);
+        dispSize  = lenToWeightCpp(spoolData.substring(24, 28));
+        int bSid  = spoolData.substring(28, 34).toInt();
+        dispSpoolId = (bSid > 0 && bSid < 100000) ? bSid : 0;
+        dispType = "ID: " + bMatId;
+        if (LittleFS.exists("/idmap.txt")) {
+          File mf = LittleFS.open("/idmap.txt", "r");
+          if (mf) {
+            String pref = bMatId + "|";
+            while (mf.available()) {
+              String ln = mf.readStringUntil('\n'); ln.trim();
+              if (ln.startsWith(pref)) {
+                int p2 = ln.indexOf('|', pref.length());
+                if (p2 > 0) { dispBrand = ln.substring(pref.length(), p2); dispType = ln.substring(p2 + 1) + " (" + bMatId + ")"; }
+                break;
+              }
+            }
+            mf.close();
+          }
+        }
+      }
     }
   } else {
     File file = LittleFS.open("/spool.ini", "w");
