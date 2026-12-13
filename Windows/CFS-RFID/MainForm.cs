@@ -49,7 +49,7 @@ namespace CFS_RFID
             lblAdd.ForeColor = ColorTranslator.FromHtml("#1976D2");
             lblAdd.AutoSize = false; lblAdd.Text = "Add to Spoolman"; lblAdd.TextAlign = ContentAlignment.MiddleCenter; lblAdd.Font = new Font("Microsoft Sans Serif", 8.5F, FontStyle.Bold); lblAdd.ForeColor = Color.White; lblAdd.BackColor = ColorTranslator.FromHtml("#C62828"); lblAdd.Cursor = Cursors.Hand; lblAdd.Location = new Point(btnRead.Left, lblAdd.Top - 2); lblAdd.Size = new Size(btnRead.Width, 32); lblAdd.UseCompatibleTextRendering = true; lblLoadSm = new Label { Text = "Load from Spoolman", AutoSize = false, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Microsoft Sans Serif", 8.5F, FontStyle.Bold), ForeColor = Color.White, BackColor = ColorTranslator.FromHtml("#2E7D32"), Cursor = Cursors.Hand, Location = new Point(btnWrite.Left, lblAdd.Top), Size = new Size(btnWrite.Width, 32), UseCompatibleTextRendering = true, Visible = Settings.GetSetting("EnableSm", false) }; lblLoadSm.Click += LblLoadSm_Click; (lblAdd.Parent ?? (Control)this).Controls.Add(lblLoadSm); lblLoadSm.BringToFront();
             lblSpoolStatus = new Label { Text = "Spoolman Spool: Not linked", AutoSize = false, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Microsoft Sans Serif", 7.75F, FontStyle.Bold), ForeColor = ColorTranslator.FromHtml("#1E3A8A"), BackColor = ColorTranslator.FromHtml("#EEF2FF"), BorderStyle = BorderStyle.FixedSingle, Cursor = Cursors.Hand, Location = new Point(btnRead.Left, lblAdd.Bottom + 3), Size = new Size(btnWrite.Right - btnRead.Left, 32), Visible = Settings.GetSetting("EnableSm", false) };
-            lblSpoolStatus.Click += (s, ev) => LblLoadSm_Click(s, ev); (lblAdd.Parent ?? (Control)this).Controls.Add(lblSpoolStatus); lblSpoolStatus.BringToFront();
+            lblSpoolStatus.Click += (s, ev) => OpenSpoolmanPicker(materialName.Text); (lblAdd.Parent ?? (Control)this).Controls.Add(lblSpoolStatus); lblSpoolStatus.BringToFront();
             vendorName.SelectedIndexChanged += (s, ev) => ScheduleSpoolmanAutoCheck(); materialName.SelectedIndexChanged += (s, ev) => ScheduleSpoolmanAutoCheck(); btnColor.BackColorChanged += (s, ev) => ScheduleSpoolmanAutoCheck(); this.Shown += (s, ev) => ScheduleSpoolmanAutoCheck();
 
             chkAutoRead.Checked = Settings.GetSetting("AutoRead", false);
@@ -967,6 +967,17 @@ namespace CFS_RFID
             try { var sp = (await FetchSpoolmanItemsAsync()).Find(x => x.Id == sid); if (sp != null) SetActiveSpoolmanSpool(sp.Id, $"{sp.Vendor} {sp.FilamentName} | {Math.Round(sp.RemainingWeight)}g left"); } catch { }
         }
 
+        private static int ColorDistSq(string h1, string h2)
+        {
+            if (h1 == null || h2 == null || h1.Length != 6 || h2.Length != 6) return 999999;
+            try {
+                int dr = Convert.ToInt32(h1.Substring(0,2),16) - Convert.ToInt32(h2.Substring(0,2),16);
+                int dg = Convert.ToInt32(h1.Substring(2,2),16) - Convert.ToInt32(h2.Substring(2,2),16);
+                int db = Convert.ToInt32(h1.Substring(4,2),16) - Convert.ToInt32(h2.Substring(4,2),16);
+                return dr*dr + dg*dg + db*db;
+            } catch { return 999999; }
+        }
+
         private async void ScheduleSpoolmanAutoCheck()
         {
             if (!Settings.GetSetting("EnableSm", false)) return;
@@ -975,29 +986,40 @@ namespace CFS_RFID
             {
                 string matId = (MaterialID ?? "").Trim(), vTxt = (vendorName.Text ?? "").Trim(), mTxt = (materialName.Text ?? "").Trim(), wantHex = (MaterialColor ?? "").Trim().TrimStart('#').ToUpperInvariant();
                 var all = await FetchSpoolmanItemsAsync(); if (gen != _smCheckGen) return;
-                var matches = all.FindAll(sp => {
-                    bool idMatch = !string.IsNullOrEmpty(matId) && sp.CrealityDbId == matId;
-                    bool nameMatch = string.Equals(sp.Vendor, vTxt, StringComparison.OrdinalIgnoreCase) && (string.Equals(sp.FilamentName, mTxt, StringComparison.OrdinalIgnoreCase) || sp.FilamentName.IndexOf(mTxt, StringComparison.OrdinalIgnoreCase) >= 0);
-                    if (!idMatch && !nameMatch) return false;
-                    if (wantHex.Length == 6 && sp.ColorHex.Length == 6 && wantHex != sp.ColorHex)
-                    {
-                        int dr = Math.Abs(Convert.ToInt32(sp.ColorHex.Substring(0,2),16) - Convert.ToInt32(wantHex.Substring(0,2),16));
-                        int dg = Math.Abs(Convert.ToInt32(sp.ColorHex.Substring(2,2),16) - Convert.ToInt32(wantHex.Substring(2,2),16));
-                        int db = Math.Abs(Convert.ToInt32(sp.ColorHex.Substring(4,2),16) - Convert.ToInt32(wantHex.Substring(4,2),16));
-                        if (dr > 35 || dg > 35 || db > 35) return false;
-                    }
-                    return true;
-                });
-                if (matches.Count == 1) { var sp = matches[0]; SetActiveSpoolmanSpool(sp.Id, $"{sp.Vendor} {sp.FilamentName} | {Math.Round(sp.RemainingWeight)}g left"); }
-                else if (matches.Count > 1) { matches.Sort((a, b) => a.RemainingWeight.CompareTo(b.RemainingWeight)); var best = matches[0]; SetActiveSpoolmanSpool(best.Id, $"{Math.Round(best.RemainingWeight)}g left + {matches.Count - 1} more (click to pick)", true); }
-                else SetActiveSpoolmanSpool(0, "Spoolman: Not found yet\nUse \"Add to Spoolman\"");
+                var typeMatches = all.FindAll(sp =>
+                    (!string.IsNullOrEmpty(matId) && sp.CrealityDbId == matId) ||
+                    (string.Equals(sp.Vendor, vTxt, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(mTxt) && (string.Equals(sp.FilamentName, mTxt, StringComparison.OrdinalIgnoreCase) || sp.FilamentName.IndexOf(mTxt, StringComparison.OrdinalIgnoreCase) >= 0 || mTxt.IndexOf(sp.FilamentName, StringComparison.OrdinalIgnoreCase) >= 0))
+                );
+                if (typeMatches.Count == 0)
+                {
+                    SetActiveSpoolmanSpool(0, "Spoolman: Not found yet\nUse \"Add to Spoolman\"");
+                    return;
+                }
+                typeMatches.Sort((a, b) => ColorDistSq(a.ColorHex, wantHex).CompareTo(ColorDistSq(b.ColorHex, wantHex)));
+                var close = typeMatches.FindAll(sp => ColorDistSq(sp.ColorHex, wantHex) <= 3600);
+                if (close.Count == 1)
+                {
+                    var sp = close[0];
+                    SetActiveSpoolmanSpool(sp.Id, $"{sp.Vendor} {sp.FilamentName} | {Math.Round(sp.RemainingWeight)}g left");
+                }
+                else if (close.Count > 1)
+                {
+                    close.Sort((a, b) => a.RemainingWeight.CompareTo(b.RemainingWeight));
+                    var best = close[0];
+                    SetActiveSpoolmanSpool(best.Id, $"{Math.Round(best.RemainingWeight)}g left + {close.Count - 1} more (click to pick)", true);
+                }
+                else
+                {
+                    var best = typeMatches[0];
+                    SetActiveSpoolmanSpool(0, $"Spoolman: {typeMatches.Count}x {mTxt} in other colors\nClosest: #{best.Id} (#{best.ColorHex}) · Click to pick");
+                    if (lblSpoolStatus != null) { lblSpoolStatus.BackColor = ColorTranslator.FromHtml("#FEF3C7"); lblSpoolStatus.ForeColor = ColorTranslator.FromHtml("#92400E"); }
+                }
             }
             catch { }
         }
-
         private void LblLoadSm_Click(object sender, EventArgs e)
         {
-            using (var pk = new SpoolmanPickerForm(Settings.GetSetting("SmHost", String.Empty), Settings.GetSetting("SmPort", 7912)))
+            OpenSpoolmanPicker(""); } private void OpenSpoolmanPicker(string filter) { using (var pk = new SpoolmanPickerForm(Settings.GetSetting("SmHost", String.Empty), Settings.GetSetting("SmPort", 7912), filter))
             {
                 if (pk.ShowDialog(this) == DialogResult.OK && pk.SelectedSpool != null)
                 {

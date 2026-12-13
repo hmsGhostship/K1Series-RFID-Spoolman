@@ -36,11 +36,11 @@ namespace CFS_RFID
         private List<SpoolmanItem> _all = new List<SpoolmanItem>();
         public SpoolmanItem SelectedSpool { get; private set; }
 
-        public SpoolmanPickerForm(string host, int port)
+        public SpoolmanPickerForm(string host, int port, string initialFilter = "")
         {
             _host = (host ?? "").Trim(); _port = port > 0 ? port : 7912;
             Text = "Load Spool from Spoolman"; Size = new Size(558, 390); StartPosition = FormStartPosition.CenterParent; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
-            _txtSearch.TextChanged += (s, e) => Filter();
+            _txtSearch.Text = initialFilter ?? ""; _txtSearch.TextChanged += (s, e) => Filter();
             _list.DrawItem += (s, e) => {
                 if (e.Index < 0) return; e.DrawBackground();
                 var it = (SpoolmanItem)_list.Items[e.Index];
