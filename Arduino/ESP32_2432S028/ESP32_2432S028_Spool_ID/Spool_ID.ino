@@ -617,7 +617,7 @@ void updateDisplay() {
     // 6. STATUS BANNER (y = 233, H = 36)
     tft.fillRoundRect(8, 233, 224, 36, 6, statusBgCol);
     if (!isStatusErr && !isStatusOk) tft.drawRoundRect(8, 233, 224, 36, 6, borderCol);
-    String m = dispMsg.length() > 21 ? dispMsg.substring(0, 20) + ".." : dispMsg;
+    String rawM = (dispSpoolId > 0 && !isStatusErr) ? ("SM #" + String(dispSpoolId) + " | " + dispMsg) : dispMsg; String m = rawM.length() > 21 ? rawM.substring(0, 20) + ".." : rawM;
     printCenteredInBox(m, 8, 224, 256, &FreeSansBold9pt7b, statusTxtCol);
 
     // 7. TOUCH-BUTTON UNTEN (y = 275, H = 39) -> ersetzt MODE_PIN 0
@@ -1529,6 +1529,7 @@ void handleSpoolData() {
     dispColor = materialColor;
     dispMsg = (linkedSpoolId > 0) ? ("Spool #" + String(linkedSpoolId) + " ready") : "Spool settings saved";
     dispMsgColor = tft.color565(46, 125, 50);
+    lookupSpoolmanDirectCpp(filamentId, false);
     updateDisplay();
 
     webServer.send(200, "text/plain", "OK");
