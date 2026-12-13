@@ -226,7 +226,7 @@
         lookupSpoolBySerialId(customSid);
       } else {
         setActiveSpoolmanSpool(0, "");
-        const mKey = matId + "_" + hexRaw.toUpperCase() + "_" + serialNumStr;
+        const mKey = matId + "_" + raw.substring(18, 24).toUpperCase() + "_" + serialNumStr;
         fetch("/factory_map").then(r => r.ok ? r.text() : "").then(txt => {
           const line = txt.split(/\r?\n/).find(l => l.startsWith(mKey + "="));
           const mSid = line ? parseInt(line.split("=")[1], 10) : 0;
