@@ -1,3 +1,6 @@
+using Newtonsoft.Json.Linq;
+using System.Linq;
+using System.Collections.Generic;
 using PCSC;
 using PCSC.Monitoring;
 using System;
