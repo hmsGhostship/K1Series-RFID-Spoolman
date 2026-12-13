@@ -506,27 +506,37 @@
           badge.innerText = "Spoolman: Not found yet (use Add to Spoolman)";
           return;
         }
-        typeMatches.sort((a, b) => _colorDistSq(a.hx, wantHex) - _colorDistSq(b.hx, wantHex));
-        const close = typeMatches.filter(x => _colorDistSq(x.hx, wantHex) <= 400);
-        const near = typeMatches.filter(x => _colorDistSq(x.hx, wantHex) <= 10000);
+        const wSel = (document.getElementById("materialWeight")?.value || "1 KG").toUpperCase();
+        const wantG = wSel.includes("750") ? 750 : (wSel.includes("500") ? 500 : (wSel.includes("250") ? 250 : 1000));
+        const sizeMatches = typeMatches.filter(x => Math.abs((x.sp.initial_weight || x.fil.weight || 1000) - wantG) <= 120);
+        if (sizeMatches.length === 0) {
+          activeSpoolmanId = 0;
+          badge.style.background = "#F1F5F9"; badge.style.borderColor = "#CBD5E1"; badge.style.color = "#475569";
+          badge.innerText = "Spoolman: Not found yet for " + wSel + " (" + typeMatches.length + "x in other sizes)";
+          return;
+        }
+        sizeMatches.sort((a, b) => _colorDistSq(a.hx, wantHex) - _colorDistSq(b.hx, wantHex));
+        const close = sizeMatches.filter(x => _colorDistSq(x.hx, wantHex) <= 400);
+        const near = sizeMatches.filter(x => _colorDistSq(x.hx, wantHex) <= 10000);
+        const totNote = sizeMatches.length > 1 ? (" · " + sizeMatches.length + "x total") : "";
         if (close.length === 1 && near.length === 1) {
           const it = close[0], v = (it.fil.vendor && it.fil.vendor.name) ? it.fil.vendor.name : "";
-          setActiveSpoolmanSpool(it.sp.id, (v ? v + " " : "") + (it.fil.name || "") + " | " + Math.round(it.sp.remaining_weight || 0) + "g left");
+          setActiveSpoolmanSpool(it.sp.id, (v ? v + " " : "") + (it.fil.name || "") + " | " + Math.round(it.sp.remaining_weight || 0) + "g left" + totNote);
         } else if (near.length > 0) {
           near.sort((a, b) => (a.sp.remaining_weight || 0) - (b.sp.remaining_weight || 0));
           const best = near[0];
           setActiveSpoolmanSpool(best.sp.id, Math.round(best.sp.remaining_weight || 0) + "g left + " + (near.length - 1) + " more (click to choose)");
           badge.style.background = "#FEF3C7"; badge.style.borderColor = "#FCD34D"; badge.style.color = "#92400E";
         } else {
-          const best = typeMatches[0];
+          const best = sizeMatches[0];
           activeSpoolmanId = 0;
           badge.style.background = "#FEF3C7"; badge.style.borderColor = "#FCD34D"; badge.style.color = "#92400E";
-          badge.innerText = "Spoolman: " + typeMatches.length + "x in other colors | Closest: #" + best.sp.id + " (#" + best.hx + ") - click to pick";
+          badge.innerText = "Spoolman: " + sizeMatches.length + "x in other colors | Closest: #" + best.sp.id + " (#" + best.hx + ") - click to pick";
         }
       } catch (e) {}
     }
     document.addEventListener("change", function(ev) {
-      if (ev.target && (ev.target.id === "materialBrand" || ev.target.id === "materialType" || ev.target.id === "materialColor")) {
+      if (ev.target && (ev.target.id === "materialBrand" || ev.target.id === "materialType" || ev.target.id === "materialWeight" || ev.target.id === "materialColor")) {
         _smManualLock = false;
         scheduleSpoolmanAutoCheck(150);
       }
