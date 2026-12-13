@@ -468,9 +468,10 @@
       xhr.onreadystatechange = function () {
         if (this.readyState == 4) {
           document.getElementById("message").innerHTML = this.status == 200
-            ? "<label class=\"msg\">Spool settings saved</label>"; _smCacheArr=null; if(activeSpoolmanId>0){lookupSpoolBySerialId(activeSpoolmanId);}else{runSpoolmanAutoCheck();}
+            ? "<label class=\"msg\">Spool settings saved</label>"
             : "<label class=\"errormsg\">Error: " + this.responseText + "</label>";
           setTimeout(function () { document.getElementById("message").innerHTML = "<label class=\"msg\">&nbsp;</label>"; }, 5000);
+          if (this.status == 200) { _smCacheArr = null; if (activeSpoolmanId > 0) { lookupSpoolBySerialId(activeSpoolmanId); } else { runSpoolmanAutoCheck(); } }
         }
       };
       xhr.open("POST", "/spooldata", true);
