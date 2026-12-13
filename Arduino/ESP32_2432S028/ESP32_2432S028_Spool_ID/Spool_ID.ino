@@ -603,8 +603,8 @@ void updateDisplay() {
     // 4. SIZE (y = 141, H = 30)
     tft.fillRoundRect(8, 141, 224, 30, 6, cardCol);
     tft.drawRoundRect(8, 141, 224, 30, 6, borderCol);
-    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(16, 161); tft.print("SPOOL SIZE:");
-    tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(135, 161); tft.print(dispSize);
+    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(16, 161); tft.print("SIZE:");
+    tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(76, 161); tft.print(dispSize);
 
     // 5. COLOR (y = 176, H = 52)
     tft.fillRoundRect(8, 176, 224, 52, 6, cardCol);
@@ -617,7 +617,7 @@ void updateDisplay() {
     // 6. STATUS BANNER (y = 233, H = 36)
     tft.fillRoundRect(8, 233, 224, 36, 6, statusBgCol);
     if (!isStatusErr && !isStatusOk) tft.drawRoundRect(8, 233, 224, 36, 6, borderCol);
-    String rawM = (dispSpoolId > 0 && !isStatusErr) ? ("SM #" + String(dispSpoolId) + " | " + dispMsg) : dispMsg; String m = rawM.length() > 21 ? rawM.substring(0, 20) + ".." : rawM;
+    String rawM = (dispSpoolId > 0 && !isStatusErr) ? ("SM #" + String(dispSpoolId) + (dispSpoolRemG >= 0.0f ? " (" + String((int)round(dispSpoolRemG)) + "g)" : " | " + dispMsg)) : dispMsg; String m = rawM.length() > 21 ? rawM.substring(0, 20) + ".." : rawM;
     printCenteredInBox(m, 8, 224, 256, &FreeSansBold9pt7b, statusTxtCol);
 
     // 7. TOUCH-BUTTON UNTEN (y = 275, H = 39) -> ersetzt MODE_PIN 0
@@ -714,7 +714,7 @@ void setup() {
     MDNS.begin(mdnsHost.c_str());
   }
 
-  if (spoolData.length() >= 34) { lookupSpoolmanDirectCpp(spoolData.substring(12, 17), false); updateDisplay(); }
+  if (spoolData.length() >= 34) { unsigned long wMs = millis(); while (WiFi.status() != WL_CONNECTED && millis() - wMs < 4000) delay(100); lookupSpoolmanDirectCpp(spoolData.substring(12, 17), dispType.startsWith("ID:")); updateDisplay(); }
   webServer.on("/config", HTTP_GET, handleConfig);
   webServer.on("/index.html", HTTP_GET, handleIndex);
   webServer.on("/", HTTP_GET, handleIndex);
