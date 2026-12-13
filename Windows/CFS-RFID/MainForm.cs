@@ -45,6 +45,9 @@ namespace CFS_RFID
             btnWrite.BackColor = ColorTranslator.FromHtml("#1976D2");
             lblAdd.ForeColor = ColorTranslator.FromHtml("#1976D2");
             lblAdd.AutoSize = false; lblAdd.Text = "Add to Spoolman"; lblAdd.TextAlign = ContentAlignment.MiddleCenter; lblAdd.Font = new Font("Microsoft Sans Serif", 8.5F, FontStyle.Bold); lblAdd.ForeColor = Color.White; lblAdd.BackColor = ColorTranslator.FromHtml("#C62828"); lblAdd.Cursor = Cursors.Hand; lblAdd.Location = new Point(btnRead.Left, lblAdd.Top - 2); lblAdd.Size = new Size(btnRead.Width, 32); lblAdd.UseCompatibleTextRendering = true; lblLoadSm = new Label { Text = "Load from Spoolman", AutoSize = false, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Microsoft Sans Serif", 8.5F, FontStyle.Bold), ForeColor = Color.White, BackColor = ColorTranslator.FromHtml("#2E7D32"), Cursor = Cursors.Hand, Location = new Point(btnWrite.Left, lblAdd.Top), Size = new Size(btnWrite.Width, 32), UseCompatibleTextRendering = true, Visible = Settings.GetSetting("EnableSm", false) }; lblLoadSm.Click += LblLoadSm_Click; (lblAdd.Parent ?? (Control)this).Controls.Add(lblLoadSm); lblLoadSm.BringToFront();
+            lblSpoolStatus = new Label { Text = "Spoolman Spool: Not linked", AutoSize = false, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Microsoft Sans Serif", 8.25F, FontStyle.Bold), ForeColor = ColorTranslator.FromHtml("#1E3A8A"), BackColor = ColorTranslator.FromHtml("#EEF2FF"), BorderStyle = BorderStyle.FixedSingle, Cursor = Cursors.Hand, Location = new Point(btnRead.Left, lblAdd.Top - 26), Size = new Size(btnWrite.Right - btnRead.Left, 22), Visible = Settings.GetSetting("EnableSm", false) };
+            lblSpoolStatus.Click += (s, ev) => LblLoadSm_Click(s, ev); (lblAdd.Parent ?? (Control)this).Controls.Add(lblSpoolStatus); lblSpoolStatus.BringToFront();
+            vendorName.SelectedIndexChanged += (s, ev) => ScheduleSpoolmanAutoCheck(); materialName.SelectedIndexChanged += (s, ev) => ScheduleSpoolmanAutoCheck(); btnColor.BackColorChanged += (s, ev) => ScheduleSpoolmanAutoCheck(); this.Shown += (s, ev) => ScheduleSpoolmanAutoCheck();
 
             chkAutoRead.Checked = Settings.GetSetting("AutoRead", false);
             chkAutoWrite.Checked = Settings.GetSetting("AutoWrite", false);
@@ -339,7 +342,7 @@ namespace CFS_RFID
                     btnFrame.Visible = true;
                     btnColor.Visible = true;
                     materialWeight.Visible = true;
-                    lblAdd.Visible = Settings.GetSetting("EnableSm", false); if (lblLoadSm != null) lblLoadSm.Visible = lblAdd.Visible;
+                    lblAdd.Visible = Settings.GetSetting("EnableSm", false); if (lblLoadSm != null) lblLoadSm.Visible = lblAdd.Visible; if (lblSpoolStatus != null) { lblSpoolStatus.Visible = lblAdd.Visible; if (lblAdd.Visible) ScheduleSpoolmanAutoCheck(); }
                     chkAutoRead.Visible = Settings.GetSetting("ShowMain", false);
                     chkAutoWrite.Visible = Settings.GetSetting("ShowMain", false);
                     lblAutoRead.Visible = Settings.GetSetting("ShowMain", false);
@@ -413,7 +416,7 @@ namespace CFS_RFID
                                     Application.DoEvents();
                                 }
                                 MaterialColor = tagData.Substring(18, 6);
-                                string length = tagData.Substring(24, 4);
+                                string length = tagData.Substring(24, 4); int tagSid = 0; if (int.TryParse(tagData.Substring(28, 6), out tagSid) && tagSid > 0 && tagSid < 100000) LookupSpoolmanByIdAsync(tagSid); else SetActiveSpoolmanSpool(0, null);
                                 btnColor.BackColor = ColorTranslator.FromHtml("#" + MaterialColor);
                                 int wIdx = materialWeight.FindStringExact(GetMaterialWeight(length));
                                 if (wIdx != -1) { materialWeight.SelectedIndex = wIdx; MaterialWeight = materialWeight.SelectedItem.ToString(); }
@@ -471,7 +474,7 @@ namespace CFS_RFID
             string filamentId = "1" + MaterialID;
             string vendorId = "0276";
             string color = "0" + Color;
-            string serialNum = "000001";
+            string serialNum = (_activeSpoolmanId > 0 && _activeSpoolmanId < 100000) ? _activeSpoolmanId.ToString("D6") : "000001";
             string reserve = "00000000000000";
             string tagData = "AB124" + vendorId + "A2" + filamentId + color + Length + serialNum + reserve + printerModel.Text;
             string paddedData = tagData.PadRight(96, ' ');
@@ -532,7 +535,7 @@ namespace CFS_RFID
                         reader.UpdateBinaryBlocks((byte)(8 + i), 16, blockData);
                     }
                 }
-                Toast.Show(this, "Data written to tag", Toast.LENGTH_SHORT);
+                Toast.Show(this, "Data written to tag", Toast.LENGTH_SHORT); _smCache = null; if (_activeSpoolmanId > 0) LookupSpoolmanByIdAsync(_activeSpoolmanId); else ScheduleSpoolmanAutoCheck();
             }
             catch (Exception e)
             {
@@ -917,6 +920,78 @@ namespace CFS_RFID
             toolTip.Hide(btnMenu);
         }
 
+        private Label lblSpoolStatus;
+        private int _activeSpoolmanId = 0;
+        private List<SpoolmanItem> _smCache = null;
+        private DateTime _smCacheTime = DateTime.MinValue;
+        private int _smCheckGen = 0;
+
+        private void SetActiveSpoolmanSpool(int id, string detail, bool multiWarn = false)
+        {
+            _activeSpoolmanId = id > 0 ? id : 0;
+            if (lblSpoolStatus == null) return;
+            if (_activeSpoolmanId > 0 && multiWarn) { lblSpoolStatus.BackColor = ColorTranslator.FromHtml("#FEF3C7"); lblSpoolStatus.ForeColor = ColorTranslator.FromHtml("#92400E"); lblSpoolStatus.Text = $"Spoolman: #{_activeSpoolmanId} ({detail})"; }
+            else if (_activeSpoolmanId > 0) { lblSpoolStatus.BackColor = ColorTranslator.FromHtml("#ECFDF5"); lblSpoolStatus.ForeColor = ColorTranslator.FromHtml("#065F46"); lblSpoolStatus.Text = string.IsNullOrEmpty(detail) ? $"Spoolman Spool: #{_activeSpoolmanId}" : $"Spoolman Spool: #{_activeSpoolmanId} ({detail})"; }
+            else { lblSpoolStatus.BackColor = ColorTranslator.FromHtml("#F1F5F9"); lblSpoolStatus.ForeColor = ColorTranslator.FromHtml("#475569"); lblSpoolStatus.Text = string.IsNullOrEmpty(detail) ? "Spoolman Spool: Not linked" : detail; }
+        }
+
+        private async Task<List<SpoolmanItem>> FetchSpoolmanItemsAsync()
+        {
+            if (_smCache != null && (DateTime.UtcNow - _smCacheTime).TotalSeconds < 10) return _smCache;
+            string host = Settings.GetSetting("SmHost", String.Empty).Trim(); int port = Settings.GetSetting("SmPort", 7912);
+            if (string.IsNullOrEmpty(host)) return new List<SpoolmanItem>();
+            using (var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(4) })
+            {
+                var arr = Newtonsoft.Json.Linq.JArray.Parse(await http.GetStringAsync($"http://{host}:{port}/api/v1/spool"));
+                var list = new List<SpoolmanItem>();
+                foreach (var sp in arr)
+                {
+                    if (sp["archived"]?.Value<bool>() == true) continue;
+                    var fil = sp["filament"]; string com = (sp["comment"]?.ToString() ?? "") + " " + (fil?["comment"]?.ToString() ?? "");
+                    var m = System.Text.RegularExpressions.Regex.Match(com, @"(?:Creality\s*DB\s*ID|id)\s*[:=#]\s*(\d{5})", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    string hex = (fil?["color_hex"]?.ToString() ?? "FFFFFF").Trim().TrimStart('#').ToUpperInvariant();
+                    if (hex.Length >= 6) hex = hex.Substring(0, 6);
+                    list.Add(new SpoolmanItem { Id = sp["id"]?.Value<int>() ?? 0, Vendor = fil?["vendor"]?["name"]?.ToString() ?? "Generic", Material = fil?["material"]?.ToString() ?? "PLA", FilamentName = fil?["name"]?.ToString() ?? "PLA", ColorHex = hex, InitialWeight = sp["initial_weight"]?.Value<double>() ?? 1000, RemainingWeight = sp["remaining_weight"]?.Value<double>() ?? 1000, CrealityDbId = m.Success ? m.Groups[1].Value : "" });
+                }
+                _smCache = list; _smCacheTime = DateTime.UtcNow; return list;
+            }
+        }
+
+        private async void LookupSpoolmanByIdAsync(int sid)
+        {
+            if (!Settings.GetSetting("EnableSm", false) || sid <= 0) return;
+            SetActiveSpoolmanSpool(sid, "loading...");
+            try { var sp = (await FetchSpoolmanItemsAsync()).Find(x => x.Id == sid); if (sp != null) SetActiveSpoolmanSpool(sp.Id, $"{sp.Vendor} {sp.FilamentName} | {Math.Round(sp.RemainingWeight)}g left"); } catch { }
+        }
+
+        private async void ScheduleSpoolmanAutoCheck()
+        {
+            if (!Settings.GetSetting("EnableSm", false)) return;
+            int gen = ++_smCheckGen; await Task.Delay(300); if (gen != _smCheckGen) return;
+            try
+            {
+                string matId = (MaterialID ?? "").Trim(), vTxt = (vendorName.Text ?? "").Trim(), mTxt = (materialName.Text ?? "").Trim(), wantHex = (MaterialColor ?? "").Trim().TrimStart('#').ToUpperInvariant();
+                var all = await FetchSpoolmanItemsAsync(); if (gen != _smCheckGen) return;
+                var matches = all.FindAll(sp => {
+                    bool idMatch = !string.IsNullOrEmpty(matId) && sp.CrealityDbId == matId;
+                    bool nameMatch = string.IsNullOrEmpty(sp.CrealityDbId) && string.Equals(sp.Vendor, vTxt, StringComparison.OrdinalIgnoreCase) && (string.Equals(sp.FilamentName, mTxt, StringComparison.OrdinalIgnoreCase) || sp.FilamentName.IndexOf(mTxt, StringComparison.OrdinalIgnoreCase) >= 0);
+                    if (!idMatch && !nameMatch) return false;
+                    if (wantHex.Length == 6 && sp.ColorHex.Length == 6 && wantHex != sp.ColorHex)
+                    {
+                        int dr = Math.Abs(Convert.ToInt32(sp.ColorHex.Substring(0,2),16) - Convert.ToInt32(wantHex.Substring(0,2),16));
+                        int dg = Math.Abs(Convert.ToInt32(sp.ColorHex.Substring(2,2),16) - Convert.ToInt32(wantHex.Substring(2,2),16));
+                        int db = Math.Abs(Convert.ToInt32(sp.ColorHex.Substring(4,2),16) - Convert.ToInt32(wantHex.Substring(4,2),16));
+                        if (dr > 35 || dg > 35 || db > 35) return false;
+                    }
+                    return true;
+                });
+                if (matches.Count == 1) { var sp = matches[0]; SetActiveSpoolmanSpool(sp.Id, $"{sp.Vendor} {sp.FilamentName} | {Math.Round(sp.RemainingWeight)}g left"); }
+                else if (matches.Count > 1) { matches.Sort((a, b) => a.RemainingWeight.CompareTo(b.RemainingWeight)); var best = matches[0]; SetActiveSpoolmanSpool(best.Id, $"{Math.Round(best.RemainingWeight)}g left + {matches.Count - 1} more (click to pick)", true); }
+                else SetActiveSpoolmanSpool(0, "Spoolman: Not found yet (use Add to Spoolman)");
+            }
+            catch { }
+        }
+
         private void LblLoadSm_Click(object sender, EventArgs e)
         {
             using (var pk = new SpoolmanPickerForm(Settings.GetSetting("SmHost", String.Empty), Settings.GetSetting("SmPort", 7912)))
@@ -970,7 +1045,7 @@ namespace CFS_RFID
                     int wi = materialWeight.FindStringExact(wl);
                     if (wi >= 0) materialWeight.SelectedIndex = wi;
 
-                    Toast.Show(this, $"Loaded #{sp.Id}: {sp.Vendor} {sp.FilamentName} (#{sp.ColorHex})", Toast.LENGTH_SHORT);
+                    SetActiveSpoolmanSpool(sp.Id, $"{sp.Vendor} {sp.FilamentName} | {Math.Round(sp.RemainingWeight)}g left"); Toast.Show(this, $"Loaded #{sp.Id}: {sp.Vendor} {sp.FilamentName} (#{sp.ColorHex})", Toast.LENGTH_SHORT);
                 }
             }
         }
@@ -992,7 +1067,7 @@ namespace CFS_RFID
                         return SmAddSpool(Settings.GetSetting("SmHost", String.Empty), Settings.GetSetting("SmPort", 7912), MaterialID, MaterialColor, colorName, GetMaterialIntWeight(MaterialWeight), pType);
                     }).ContinueWith(t => {
                         this.Invoke((MethodInvoker)delegate {
-                            Toast.Show(this, t.Result, Toast.LENGTH_SHORT, t.Result.ToLower().StartsWith("error"));
+                            Toast.Show(this, t.Result, Toast.LENGTH_SHORT, t.Result.ToLower().StartsWith("error")); var m = System.Text.RegularExpressions.Regex.Match(t.Result ?? "", @"Spool\s*#(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase); if (m.Success && int.TryParse(m.Groups[1].Value, out int nid)) { _smCache = null; LookupSpoolmanByIdAsync(nid); }
                         });
                     });
                 }

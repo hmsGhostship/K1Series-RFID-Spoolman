@@ -1218,7 +1218,13 @@ namespace CFS_RFID
                     };
                     string sBody = JsonConvert.SerializeObject(sBodyObj);
                     string ret = PerformSmRequest(baseUrl + "/spool", "POST", sBody);
-                    return ret != null ? "Spool created for\n" + filamentName : "Failed to create spool";
+                    if (ret != null)
+                    {
+                        int newId = 0;
+                        try { newId = JObject.Parse(ret)["id"]?.Value<int>() ?? 0; } catch { }
+                        return newId > 0 ? $"Spool #{newId} created ({filamentName})" : ("Spool created for\n" + filamentName);
+                    }
+                    return "Failed to create spool";
                 }
             }
             catch (Exception e)
