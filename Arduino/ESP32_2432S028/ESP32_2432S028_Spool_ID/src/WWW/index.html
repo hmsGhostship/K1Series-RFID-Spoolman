@@ -352,7 +352,7 @@
           const fil = sp.filament || {};
           const v = (fil.vendor && fil.vendor.name) ? fil.vendor.name : "";
           const rem = Math.round(sp.remaining_weight || 0);
-          setActiveSpoolmanSpool(sid, (v ? v + " " : "") + (fil.name || "") + " · " + rem + "g left");
+          setActiveSpoolmanSpool(sid, (v ? v + " " : "") + (fil.name || "") + " | " + rem + "g left");
         }
       }).catch(() => {});
     }
@@ -629,7 +629,7 @@
       document.getElementById("materialColor").value = "#" + sp.colorHex;
       const w = sp.initialWeight > 0 ? sp.initialWeight : sp.remainingWeight;
       document.getElementById("materialWeight").value = w >= 900 ? "1 KG" : (w >= 650 ? "750 G" : (w >= 400 ? "500 G" : "250 G"));
-      setActiveSpoolmanSpool(sp.id, sp.vendor + " " + sp.filamentName + " · " + Math.round(sp.remainingWeight) + "g left");
+      setActiveSpoolmanSpool(sp.id, sp.vendor + " " + sp.filamentName + " | " + Math.round(sp.remainingWeight) + "g left");
       document.getElementById("smDialog").close();
       document.getElementById("message").innerHTML = "<label class=\"msg\">Loaded #" + sp.id + ": " + sp.vendor + " " + sp.filamentName + "</label>";
       setTimeout(function () { document.getElementById("message").innerHTML = "<label class=\"msg\">&nbsp;</label>"; }, 5000);
