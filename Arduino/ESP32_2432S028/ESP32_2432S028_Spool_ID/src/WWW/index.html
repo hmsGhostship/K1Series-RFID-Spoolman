@@ -371,65 +371,150 @@
       if (_smAutoTimer) clearTimeout(_smAutoTimer);
       _smAutoTimer = setTimeout(runSpoolmanAutoCheck, delayMs || 350);
     }
+    let _allowNativeColor = false;
+    function openNativeColorPicker() {
+      const d = document.getElementById("smColorDialog");
+      if (d && d.open) d.close();
+      _allowNativeColor = true;
+      setTimeout(() => document.getElementById("materialColor").click(), 40);
+    }
+    function interceptColorClick(ev) {
+      if (_allowNativeColor) { _allowNativeColor = false; return true; }
+      const smEl = document.getElementById("spoolman_host");
+      if (!smEl || !smEl.value.trim()) return true;
+      ev.preventDefault();
+      openSpoolmanColorDialog();
+      return false;
+    }
+    function _normHex(fil) {
+      let raw = (fil.color_hex || (Array.isArray(fil.multi_color_hexes) ? fil.multi_color_hexes[0] : (fil.multi_color_hexes || "").split(",")[0]) || "") + "";
+      let h = raw.trim().replace(/^#/, "").toUpperCase();
+      if (h.length === 8) h = h.substring(0, 6);
+      return h.length === 6 ? h : "";
+    }
+    function _colorDistSq(h1, h2) {
+      if (!h1 || !h2 || h1.length !== 6 || h2.length !== 6) return 999999;
+      const dr = parseInt(h1.slice(0,2),16) - parseInt(h2.slice(0,2),16);
+      const dg = parseInt(h1.slice(2,4),16) - parseInt(h2.slice(2,4),16);
+      const db = parseInt(h1.slice(4,6),16) - parseInt(h2.slice(4,6),16);
+      return dr*dr + dg*dg + db*db;
+    }
+    async function _getSpoolmanArr() {
+      if (!_smCacheArr || (Date.now() - _smCacheTs) > 10000) {
+        const res = await fetch("/spoolman");
+        if (!res.ok) return [];
+        _smCacheArr = await res.json();
+        _smCacheTs = Date.now();
+      }
+      return Array.isArray(_smCacheArr) ? _smCacheArr : [];
+    }
+    async function openSpoolmanColorDialog() {
+      const arr = await _getSpoolmanArr();
+      const active = arr.filter(sp => sp && sp.archived !== true);
+      if (active.length === 0) { openNativeColorPicker(); return; }
+      const tSel = document.getElementById("materialType"), bSel = document.getElementById("materialBrand");
+      const matId = String(tSel.value || "").trim(), brand = String(bSel.value || "").trim().toLowerCase();
+      const typeTxt = (tSel.options[tSel.selectedIndex] ? tSel.options[tSel.selectedIndex].text : "").trim().toLowerCase();
+      const matching = [], otherHexes = [];
+      for (const sp of active) {
+        const fil = sp.filament || {}, com = (sp.comment || "") + " " + (fil.comment || "");
+        const m = com.match(/(?:Creality\s*DB\s*ID|id)\s*[:=#]\s*(\d{5})/i);
+        const fV = ((fil.vendor && fil.vendor.name) ? fil.vendor.name : "").trim().toLowerCase();
+        const fN = String(fil.name || "").trim().toLowerCase();
+        const hx = _normHex(fil);
+        if (!hx) continue;
+        const idOk = (m && m[1] === matId);
+        const nmOk = (brand && typeTxt && fV === brand && (fN === typeTxt || fN.includes(typeTxt) || typeTxt.includes(fN)));
+        if (idOk || nmOk) matching.push({ sp, fil, hx });
+        else if (!otherHexes.includes(hx)) otherHexes.push(hx);
+      }
+      const listEl = document.getElementById("smColorList");
+      listEl.innerHTML = "";
+      const hdr = document.createElement("div");
+      hdr.style.cssText = "font-size:12.5px;font-weight:bold;margin:2px 0 6px 0;color:#1E293B;";
+      hdr.innerText = matching.length > 0 ? "Passende Spulen in Spoolman:" : "Alle definierten Spoolman-Farben:";
+      listEl.appendChild(hdr);
+      for (const it of matching) {
+        const row = document.createElement("div");
+        row.className = "sm-item";
+        const sw = document.createElement("div"); sw.className = "sm-swatch"; sw.style.backgroundColor = "#" + it.hx;
+        const txt = document.createElement("div");
+        const vName = (it.fil.vendor && it.fil.vendor.name) ? it.fil.vendor.name : "";
+        txt.innerText = "#" + it.sp.id + " | #" + it.hx + " (" + Math.round(it.sp.remaining_weight || 0) + "g left)";
+        row.appendChild(sw); row.appendChild(txt);
+        row.onclick = () => {
+          document.getElementById("materialColor").value = "#" + it.hx;
+          setActiveSpoolmanSpool(it.sp.id, (vName ? vName + " " : "") + (it.fil.name || "") + " | " + Math.round(it.sp.remaining_weight || 0) + "g left");
+          document.getElementById("smColorDialog").close();
+        };
+        listEl.appendChild(row);
+      }
+      const extra = matching.length > 0 ? otherHexes.filter(h => !matching.some(m => m.hx === h)) : Array.from(new Set(active.map(s => _normHex(s.filament || {})).filter(Boolean)));
+      if (matching.length > 0 && extra.length > 0) {
+        const hdr2 = document.createElement("div");
+        hdr2.style.cssText = "font-size:12.5px;font-weight:bold;margin:10px 0 6px 0;color:#1E293B;";
+        hdr2.innerText = "Weitere Spoolman-Farben:";
+        listEl.appendChild(hdr2);
+      }
+      for (const hx of extra) {
+        const row = document.createElement("div");
+        row.className = "sm-item";
+        const sw = document.createElement("div"); sw.className = "sm-swatch"; sw.style.backgroundColor = "#" + hx;
+        const txt = document.createElement("div"); txt.innerText = "#" + hx;
+        row.appendChild(sw); row.appendChild(txt);
+        row.onclick = () => {
+          document.getElementById("materialColor").value = "#" + hx;
+          document.getElementById("smColorDialog").close();
+          scheduleSpoolmanAutoCheck(50);
+        };
+        listEl.appendChild(row);
+      }
+      document.getElementById("smColorDialog").showModal();
+    }
     async function runSpoolmanAutoCheck() {
       const smEl = document.getElementById("spoolman_host");
       if (!smEl || !smEl.value.trim()) return;
-      const tSel = document.getElementById("materialType");
-      const bSel = document.getElementById("materialBrand");
-      const cEl = document.getElementById("materialColor");
-      const badge = document.getElementById("activeSpoolBadge");
+      const tSel = document.getElementById("materialType"), bSel = document.getElementById("materialBrand"), cEl = document.getElementById("materialColor"), badge = document.getElementById("activeSpoolBadge");
       if (!tSel || !bSel || !cEl || !badge) return;
-      const matId = String(tSel.value || "").trim();
-      const brand = String(bSel.value || "").trim().toLowerCase();
+      const matId = String(tSel.value || "").trim(), brand = String(bSel.value || "").trim().toLowerCase();
       const typeTxt = (tSel.options[tSel.selectedIndex] ? tSel.options[tSel.selectedIndex].text : "").trim().toLowerCase();
       const wantHex = String(cEl.value || "").replace("#", "").toUpperCase();
       if (!matId && !typeTxt) return;
       try {
-        if (!_smCacheArr || (Date.now() - _smCacheTs) > 10000) {
-          const res = await fetch("/spoolman");
-          if (!res.ok) return;
-          _smCacheArr = await res.json();
-          _smCacheTs = Date.now();
-        }
-        const matches = [];
-        for (const sp of (_smCacheArr || [])) {
+        const arr = await _getSpoolmanArr();
+        const typeMatches = [];
+        for (const sp of arr) {
           if (!sp || sp.archived === true) continue;
-          const fil = sp.filament || {};
-          const com = (sp.comment || "") + " " + (fil.comment || "");
+          const fil = sp.filament || {}, com = (sp.comment || "") + " " + (fil.comment || "");
           const m = com.match(/(?:Creality\s*DB\s*ID|id)\s*[:=#]\s*(\d{5})/i);
           const fVendor = ((fil.vendor && fil.vendor.name) ? fil.vendor.name : "").trim().toLowerCase();
           const fName = String(fil.name || "").trim().toLowerCase();
           const idMatch = (m && m[1] === matId);
-          const nameMatch = (!m && brand && typeTxt && fVendor === brand && (fName === typeTxt || fName.includes(typeTxt) || typeTxt.includes(fName)));
-          if (!idMatch && !nameMatch) continue;
-          let rawHex = (fil.color_hex || (Array.isArray(fil.multi_color_hexes) ? fil.multi_color_hexes[0] : (fil.multi_color_hexes || "").split(",")[0]) || "") + "";
-          let hex = rawHex.trim().replace(/^#/, "").toUpperCase();
-          if (hex.length === 8) hex = hex.substring(0, 6);
-          if (hex.length === 6 && wantHex.length === 6 && hex !== wantHex) {
-            const dr = Math.abs(parseInt(hex.slice(0,2),16) - parseInt(wantHex.slice(0,2),16));
-            const dg = Math.abs(parseInt(hex.slice(2,4),16) - parseInt(wantHex.slice(2,4),16));
-            const db = Math.abs(parseInt(hex.slice(4,6),16) - parseInt(wantHex.slice(4,6),16));
-            if (dr > 35 || dg > 35 || db > 35) continue;
-          }
-          matches.push(sp);
+          const nameMatch = (brand && typeTxt && fVendor === brand && (fName === typeTxt || fName.includes(typeTxt) || typeTxt.includes(fName)));
+          if (idMatch || nameMatch) typeMatches.push({ sp, fil, hx: _normHex(fil) });
         }
-        if (matches.length === 1) {
-          const sp = matches[0], fil = sp.filament || {};
-          const v = (fil.vendor && fil.vendor.name) ? fil.vendor.name : "";
-          setActiveSpoolmanSpool(sp.id, (v ? v + " " : "") + (fil.name || "") + " | " + Math.round(sp.remaining_weight || 0) + "g left");
-        } else if (matches.length > 1) {
-          matches.sort((a, b) => (a.remaining_weight || 0) - (b.remaining_weight || 0));
-          const best = matches[0];
-          setActiveSpoolmanSpool(best.id, Math.round(best.remaining_weight || 0) + "g left + " + (matches.length - 1) + " more (click to choose)");
-          badge.style.background = "#FEF3C7";
-          badge.style.borderColor = "#FCD34D";
-          badge.style.color = "#92400E";
-        } else {
+        if (typeMatches.length === 0) {
           activeSpoolmanId = 0;
-          badge.style.background = "#F1F5F9";
-          badge.style.borderColor = "#CBD5E1";
-          badge.style.color = "#475569";
+          badge.style.background = "#F1F5F9"; badge.style.borderColor = "#CBD5E1"; badge.style.color = "#475569";
           badge.innerText = "Spoolman: Not found yet (use Add to Spoolman)";
+          return;
+        }
+        typeMatches.sort((a, b) => _colorDistSq(a.hx, wantHex) - _colorDistSq(b.hx, wantHex));
+        const close = typeMatches.filter(x => _colorDistSq(x.hx, wantHex) <= 400);
+        const near = typeMatches.filter(x => _colorDistSq(x.hx, wantHex) <= 10000);
+        if (close.length === 1 && near.length === 1) {
+          const it = close[0], v = (it.fil.vendor && it.fil.vendor.name) ? it.fil.vendor.name : "";
+          setActiveSpoolmanSpool(it.sp.id, (v ? v + " " : "") + (it.fil.name || "") + " | " + Math.round(it.sp.remaining_weight || 0) + "g left");
+        } else if (near.length > 0) {
+          near.sort((a, b) => (a.sp.remaining_weight || 0) - (b.sp.remaining_weight || 0));
+          const best = near[0];
+          setActiveSpoolmanSpool(best.sp.id, Math.round(best.sp.remaining_weight || 0) + "g left + " + (near.length - 1) + " more (click to choose)");
+          badge.style.background = "#FEF3C7"; badge.style.borderColor = "#FCD34D"; badge.style.color = "#92400E";
+        } else {
+          const best = typeMatches[0];
+          activeSpoolmanId = 0;
+          badge.style.background = "#FEF3C7"; badge.style.borderColor = "#FCD34D"; badge.style.color = "#92400E";
+          badge.innerText = "Spoolman: " + typeMatches.length + "x in other colors | Closest: #" + best.sp.id + " (#" + best.hx + ") - click to pick";
         }
       } catch (e) {}
     }
@@ -1177,7 +1262,7 @@
         <tr>
           <td><b>Filament Color:</b></td>
           <td>
-            <input name="materialColor" id="materialColor" type="color" value="#0000FF" list="commonColors" />
+            <input name="materialColor" id="materialColor" type="color" value="#0000FF" list="commonColors" onclick="return interceptColorClick(event)" />
             <datalist id="commonColors">
               <option value="#1200F6" /><option value="#3894E1" /><option value="#FEFF01" /><option value="#F8D531" /><option value="#F38E24" />
               <option value="#52D048" /><option value="#00FEBE" /><option value="#B700F3" /><option value="#EE301A" /><option value="#FA5959" />
@@ -1198,6 +1283,18 @@
       </div>
     </div>
   </center>
+  <dialog id="smColorDialog">
+    <center>
+      <div class="main" style="max-width:400px; padding:12px;">
+        <div style="font-weight:bold; font-size:15px; margin-bottom:8px;">Spoolman-Farbe waehlen</div>
+        <div id="smColorList" style="max-height:230px; overflow-y:auto; text-align:left;"></div>
+        <div style="margin-top:10px; display:flex; gap:8px; justify-content:center;">
+          <input type="button" class="btn" style="background-color:#1976D2; padding:8px 14px; font-size:13px;" value="Neue Farbe (Farbpalette)..." onclick="openNativeColorPicker()">
+          <input type="button" class="btn" style="background-color:#64748B; padding:8px 14px; font-size:13px;" value="Abbrechen" onclick="document.getElementById('smColorDialog').close()">
+        </div>
+      </div>
+    </center>
+  </dialog>
   <dialog id="smAddDialog">
     <center>
       <div class="main">
