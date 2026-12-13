@@ -332,7 +332,7 @@ bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) 
       searchPos = idPos + 5;
       String prefix = win.substring(max(0, idPos - 25), idPos);
       prefix.toLowerCase();
-      if (prefix.indexOf("id") >= 0) {
+      bool brandHexMatch = (dispBrand.length() > 0 && dispBrand != "Generic" && targetHex.length() == 6 && win.indexOf(dispBrand, max(0, idPos - 400)) >= 0 && win.indexOf(targetHex, max(0, idPos - 400)) >= 0); if (prefix.indexOf("id") >= 0 || brandHexMatch) {
         int objStart = win.lastIndexOf("\"remaining_weight\"", idPos);
         if (objStart < 0) objStart = max(0, idPos - 500); int spObjStart = win.lastIndexOf("{\"id\":", objStart); if (spObjStart < 0) spObjStart = max(0, objStart - 120); float sidF = extractJsonNumberField(win, "id", spObjStart);
         float rem = extractJsonNumberField(win, "remaining_weight", objStart);
@@ -1530,7 +1530,7 @@ void handleSpoolData() {
     dispColor = materialColor;
     dispMsg = (linkedSpoolId > 0) ? ("Spool #" + String(linkedSpoolId) + " ready") : "Spool settings saved";
     dispMsgColor = tft.color565(46, 125, 50);
-    lookupSpoolmanDirectCpp(filamentId, false);
+    lookupSpoolmanDirectCpp(webServer.arg("materialType"), false);
     updateDisplay();
 
     webServer.send(200, "text/plain", "OK");
