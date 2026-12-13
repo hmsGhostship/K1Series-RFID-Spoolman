@@ -217,6 +217,14 @@
       const matId = raw.substring(12, 17);
       const colorHex = "#" + raw.substring(18, 24);
       const lenStr = raw.substring(24, 28);
+      const serialNumStr = raw.substring(28, 34);
+      const tagSpoolId = (/^\d{6}$/.test(serialNumStr) && parseInt(serialNumStr, 10) > 0 && parseInt(serialNumStr, 10) < 100000) ? parseInt(serialNumStr, 10) : 0;
+      if (tagSpoolId > 0) {
+        setActiveSpoolmanSpool(tagSpoolId, "from tag");
+        lookupSpoolBySerialId(tagSpoolId);
+      } else {
+        setActiveSpoolmanSpool(0, "");
+      }
       document.getElementById("materialColor").value = /^#[0-9A-Fa-f]{6}$/.test(colorHex) ? colorHex : "#0000FF";
       document.getElementById("materialWeight").value = lenToWeight(lenStr);
 
@@ -318,6 +326,37 @@
       writer.close();
       return new Response(cs.readable).arrayBuffer();
     };
+    let activeSpoolmanId = 0;
+    function setActiveSpoolmanSpool(id, detail) {
+      activeSpoolmanId = (id && id > 0) ? parseInt(id, 10) : 0;
+      const el = document.getElementById("activeSpoolBadge");
+      if (!el) return;
+      if (activeSpoolmanId > 0) {
+        el.style.background = "#ECFDF5";
+        el.style.borderColor = "#6EE7B7";
+        el.style.color = "#065F46";
+        el.innerText = "Spoolman Spool: #" + activeSpoolmanId + (detail ? " (" + detail + ")" : "");
+      } else {
+        el.style.background = "#EEF2FF";
+        el.style.borderColor = "#C7D2FE";
+        el.style.color = "#1E3A8A";
+        el.innerText = "Spoolman Spool: Not linked";
+      }
+    }
+    function lookupSpoolBySerialId(sid) {
+      if (!sid || sid <= 0) return;
+      fetch("/spoolman").then(r => r.ok ? r.json() : null).then(arr => {
+        if (!Array.isArray(arr)) return;
+        const sp = arr.find(x => x && Number(x.id) === Number(sid));
+        if (sp) {
+          const fil = sp.filament || {};
+          const v = (fil.vendor && fil.vendor.name) ? fil.vendor.name : "";
+          const rem = Math.round(sp.remaining_weight || 0);
+          setActiveSpoolmanSpool(sid, (v ? v + " " : "") + (fil.name || "") + " · " + rem + "g left");
+        }
+      }).catch(() => {});
+    }
+
     function sendData() {
       document.getElementById("message").innerHTML = "<label class=\"msg\">Saving spool settings...</label>";
       var materialBrand = document.getElementById("materialBrand").value;
@@ -330,7 +369,8 @@
       + "&materialType=" + encodeURIComponent(materialType)
       + "&materialTypeName=" + encodeURIComponent(materialTypeName)
       + "&materialWeight=" + encodeURIComponent(materialWeight)
-      + "&materialColor=" + encodeURIComponent(materialColor);
+      + "&materialColor=" + encodeURIComponent(materialColor)
+      + "&spoolId=" + encodeURIComponent(String(activeSpoolmanId || 0));
       localStorage.setItem("materialBrand", materialBrand);
       localStorage.setItem("materialType", materialType);
       localStorage.setItem("materialWeight", materialWeight);
@@ -376,6 +416,7 @@
       document.getElementById("materialColor").value = localStorage.getItem("materialColor");
     }
     function clearCache() {
+      setActiveSpoolmanSpool(0, "");
       localStorage.clear();
       document.getElementById("materialBrand").value = "Generic";
       change_types();
@@ -471,6 +512,8 @@
         if (this.readyState == 4) {
           document.getElementById("btnSmAddSubmit").disabled = false;
           if (this.status == 200) {
+            const mId = String(this.responseText || "").match(/Spool\s*#(\d+)/i);
+            if (mId) setActiveSpoolmanSpool(parseInt(mId[1], 10), grams + "g");
             document.getElementById("smAddDialog").close();
             document.getElementById("message").innerHTML = "<label class=\"msg\">" + this.responseText + "</label>";
             setTimeout(function () { document.getElementById("message").innerHTML = "<label class=\"msg\">&nbsp;</label>"; }, 5000);
@@ -586,6 +629,7 @@
       document.getElementById("materialColor").value = "#" + sp.colorHex;
       const w = sp.initialWeight > 0 ? sp.initialWeight : sp.remainingWeight;
       document.getElementById("materialWeight").value = w >= 900 ? "1 KG" : (w >= 650 ? "750 G" : (w >= 400 ? "500 G" : "250 G"));
+      setActiveSpoolmanSpool(sp.id, sp.vendor + " " + sp.filamentName + " · " + Math.round(sp.remainingWeight) + "g left");
       document.getElementById("smDialog").close();
       document.getElementById("message").innerHTML = "<label class=\"msg\">Loaded #" + sp.id + ": " + sp.vendor + " " + sp.filamentName + "</label>";
       setTimeout(function () { document.getElementById("message").innerHTML = "<label class=\"msg\">&nbsp;</label>"; }, 5000);
@@ -1053,7 +1097,7 @@
       </table>
       <br>
       <div id="message"><label class="msg">&nbsp;</label></div>
-      <br>
+      <div id="activeSpoolBadge" style="margin:8px auto 2px auto; padding:6px 12px; max-width:340px; border-radius:6px; background:#EEF2FF; border:1px solid #C7D2FE; color:#1E3A8A; font-size:13px; font-weight:600;">Spoolman Spool: Not linked</div>
       <input type="submit" class="btn" value="Reset" onClick="clearCache()">
       <input id="applyBtn" type="submit" class="btn" value="Apply" onClick="sendData()">
       <input type="button" class="btn" style="background-color:#B71C1C;" value="Erase Tag" onClick="armEraseTag()">

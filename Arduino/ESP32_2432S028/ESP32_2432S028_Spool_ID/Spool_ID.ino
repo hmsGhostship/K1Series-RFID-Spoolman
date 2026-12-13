@@ -1356,8 +1356,20 @@ void handleSpoolmanAdd() {
     http.addHeader("Content-Type", "application/json");
     String sBody = "{\"filament_id\":" + String(filamentId) + ",\"initial_weight\":" + String(weight) + ",\"remaining_weight\":" + String(weight) + ",\"comment\":\"RFID tagged for K2 (Creality DB ID: " + matId + ")\"}";
     int c = http.POST(sBody);
+    String sResp = http.getString();
     http.end();
-    if (c == 200 || c == 201) { webServer.send(200, "text/plain", "Spool created: " + fullFName); return; }
+    if (c == 200 || c == 201) {
+      int newSpoolId = extractFirstId(sResp);
+      if (newSpoolId > 0) {
+        dispMsg = "Spool #" + String(newSpoolId) + " (" + String(weight) + "g)";
+        dispMsgColor = tft.color565(46, 125, 50);
+        updateDisplay();
+        webServer.send(200, "text/plain", "Spool #" + String(newSpoolId) + " created: " + fullFName);
+      } else {
+        webServer.send(200, "text/plain", "Spool created: " + fullFName);
+      }
+      return;
+    }
   }
   webServer.send(502, "text/plain", "Failed to create spool");
 }
@@ -1462,7 +1474,13 @@ void handleSpoolData() {
     String vendorId = "0276";
     String color = "0" + materialColor;
     String filamentLen = GetMaterialLength(webServer.arg("materialWeight"));
+    int linkedSpoolId = webServer.hasArg("spoolId") ? webServer.arg("spoolId").toInt() : 0;
     String serialNum = String(random(100000, 999999));
+    if (linkedSpoolId > 0 && linkedSpoolId < 100000) {
+      char sBuf[8];
+      snprintf(sBuf, sizeof(sBuf), "%06d", linkedSpoolId);
+      serialNum = String(sBuf);
+    }
     String reserve = "000000";
     spoolData = "AB124" + vendorId + "A2" + filamentId + color + filamentLen + serialNum + reserve + "00000000";
     File file = LittleFS.open("/spool.ini", "w");
@@ -1472,7 +1490,7 @@ void handleSpoolData() {
     dispType = webServer.hasArg("materialTypeName") ? webServer.arg("materialTypeName") : ("ID: " + webServer.arg("materialType"));
     dispSize = webServer.arg("materialWeight");
     dispColor = materialColor;
-    dispMsg = "Spool settings saved";
+    dispMsg = (linkedSpoolId > 0) ? ("Spool #" + String(linkedSpoolId) + " ready") : "Spool settings saved";
     dispMsgColor = tft.color565(46, 125, 50);
     updateDisplay();
 
