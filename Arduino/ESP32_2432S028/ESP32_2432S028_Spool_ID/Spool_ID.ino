@@ -1410,7 +1410,7 @@ void handleSpoolmanAdd() {
 
   int filamentId = -1;
   if (http.begin(baseUrl + "/filament")) {
-    if (http.GET() == 200) { String fJson = http.getString(); int candF = findJsonIdByName(fJson, fullFName, vendorId); if (candF > 0) { String hLow = hex; hLow.toLowerCase(); String fLow = fJson; fLow.toLowerCase(); if (fLow.indexOf(hLow) >= 0) filamentId = candF; } }
+    if (http.GET() == 200) { String fJson = http.getString(); int candF = findJsonIdByName(fJson, fullFName, vendorId); if (candF > 0) { String hLow = hex; hLow.toLowerCase(); String fLow = fJson; fLow.toLowerCase(); int fPos = fLow.indexOf("\"id\": " + String(candF) + ","); if (fPos < 0) fPos = fLow.indexOf("\"id\":" + String(candF) + ","); String fSlice = (fPos >= 0) ? fLow.substring(fPos, min((int)fLow.length(), fPos + 450)) : ""; if (fSlice.indexOf(hLow) >= 0) filamentId = candF; } }
     http.end();
   }
   if (filamentId == -1 && http.begin(baseUrl + "/filament")) {
@@ -1443,7 +1443,7 @@ void handleSpoolmanAdd() {
     if (c == 200 || c == 201) {
       int regP = sResp.indexOf("\"registered\""); int idP = (regP >= 0) ? sResp.lastIndexOf("\"id\"", regP) : 0; int newSpoolId = (idP >= 0) ? (int)round(extractJsonNumberField(sResp, "id", idP)) : extractFirstId(sResp);
       if (newSpoolId > 0) {
-        dispSpoolId = newSpoolId; dispSpoolRemG = weight; if (lastTagSerial.length() == 6 && lastTagSerial.toInt() >= 100000) saveFactorySerialMap(lastTagSerial, newSpoolId);
+        dispSpoolId = newSpoolId; dispSpoolRemG = weight; if (lastTagSerial.length() == 6) saveFactorySerialMap(lastTagSerial, newSpoolId);
         dispMsg = "Spool #" + String(newSpoolId) + " (" + String(weight) + "g)";
         dispMsgColor = tft.color565(46, 125, 50);
         updateDisplay();
