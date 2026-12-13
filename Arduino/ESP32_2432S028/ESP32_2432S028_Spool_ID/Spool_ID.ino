@@ -1063,7 +1063,13 @@ void loop() {
       dispColor = tagStr.substring(18, 24);
       dispSize  = lenToWeightCpp(tagStr.substring(24, 28));
       lastTagSerial = (tagStr.length() >= 34) ? tagStr.substring(28, 34) : "";
-      String tagRes = (tagStr.length() >= 40) ? tagStr.substring(34, 40) : ""; int tagSid = lastTagSerial.toInt(); bool isCustomSmTag = (tagRes == "534D00" && tagSid > 0 && tagSid < 100000); dispSpoolId = isCustomSmTag ? tagSid : lookupFactorySerialMap(lastTagSerial);
+      String tagRes = (tagStr.length() >= 40) ? tagStr.substring(34, 40) : "";
+      int tagSid = lastTagSerial.toInt();
+      int mappedSid = lookupFactorySerialMap(lastTagSerial);
+      if (mappedSid > 0) { dispSpoolId = mappedSid; }
+      else if (tagRes == "534D00" && tagSid > 0 && tagSid < 100000) { dispSpoolId = tagSid; }
+      else if (tagSid > 1 && tagSid < 100000) { dispSpoolId = tagSid; }
+      else { dispSpoolId = 0; }
       dispSpoolRemG = -1.0f;
       lookupMaterialInDb(matId);
       spoolData = tagStr;
