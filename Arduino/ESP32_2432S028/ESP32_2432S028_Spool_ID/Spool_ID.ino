@@ -332,86 +332,87 @@ bool lookupSpoolmanByIdCpp(int sid, bool updateNameFromSm = false) {
 bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) {
   dispSpoolRemG = -1.0f;
   if (dispSpoolId > 0 && lookupSpoolmanByIdCpp(dispSpoolId, updateNameFromSm)) return true;
-  if (WiFi.status() != WL_CONNECTED) return false;
-  if (SPOOLMAN_HOST.length() == 0) return false;
-  if (WiFi.status() != WL_CONNECTED) return false;
-  if (SPOOLMAN_HOST.length() == 0) return false;
+  if (WiFi.status() != WL_CONNECTED || SPOOLMAN_HOST.length() == 0) return false;
 
   WiFiClient client;
   HTTPClient http;
   http.useHTTP10(true);
-  http.setTimeout(2500);
+  http.setTimeout(3000);
   if (!http.begin(client, getSpoolmanBaseUrl() + "/api/v1/spool")) return false;
   int code = http.GET();
-  if (code != 200) {
-    http.end();
-    return false;
-  }
+  if (code != 200) { http.end(); return false; }
 
   WiFiClient *stream = http.getStreamPtr();
-  String win = "";
-  win.reserve(2400);
   bool matched = false;
   String foundBrand = "Generic";
   String foundName  = "ID " + matId;
-  float foundRemG   = -1.0f; int foundSpoolId = 0;
+  float foundRemG   = -1.0f;
+  int foundSpoolId  = 0;
   String targetHex  = dispColor;
+  targetHex.replace("#", "");
   targetHex.toUpperCase();
 
-  auto checkWindow = [&]() {
-    int searchPos = 0;
-    while (true) {
-      int idPos = win.indexOf(matId, searchPos);
-      if (idPos < 0) break;
-      searchPos = idPos + 5;
-      String prefix = win.substring(max(0, idPos - 25), idPos);
-      prefix.toLowerCase();
-      bool brandHexMatch = (dispBrand.length() > 0 && dispBrand != "Generic" && targetHex.length() == 6 && win.indexOf(dispBrand, max(0, idPos - 400)) >= 0 && win.indexOf(targetHex, max(0, idPos - 400)) >= 0); if (prefix.indexOf("id") >= 0 || brandHexMatch) {
-        int objStart = win.lastIndexOf("\"remaining_weight\"", idPos);
-        if (objStart < 0) objStart = max(0, idPos - 500); int regPos = win.lastIndexOf("\"registered\"", idPos); int spObjStart = (regPos >= 0) ? win.lastIndexOf("\"id\"", regPos) : -1; float sidF = (spObjStart >= 0) ? extractJsonNumberField(win, "id", spObjStart) : 0.0f;
-        float rem = extractJsonNumberField(win, "remaining_weight", objStart);
-        int filPos = win.indexOf("\"filament\"", objStart);
-        int basePos = (filPos >= 0) ? filPos : objStart;
-        String fName = extractJsonStringField(win, "name", basePos);
-        int venPos = win.indexOf("\"vendor\"", basePos);
-        String vName = (venPos >= 0) ? extractJsonStringField(win, "name", venPos) : "";
-        String cHex = extractJsonStringField(win, "color_hex", basePos);
-        cHex.replace("#", "");
-        cHex.toUpperCase();
+  int depth = 0;
+  bool inStr = false, esc = false;
+  String obj = "";
+  obj.reserve(1024);
 
-        int candSid = (sidF > 0.0f && sidF < 100000.0f) ? (int)round(sidF) : 0;
-        bool hexOk = (targetHex.length() == 6 && cHex == targetHex);
-        if (hexOk && (!matched || (candSid > 0 && (foundSpoolId == 0 || candSid < foundSpoolId)))) {
-          matched = true;
-          if (candSid > 0) foundSpoolId = candSid;
-          if (rem >= 0.0f) foundRemG = rem;
-          if (fName.length() > 0) foundName = fName;
-          if (vName.length() > 0) foundBrand = vName;
-        }
-      }
+  auto evalObj = [&]() {
+    if (obj.indexOf("\"archived\":true") >= 0 || obj.indexOf("\"archived\": true") >= 0) return;
+    int filPos = obj.indexOf("\"filament\"");
+    if (filPos < 0) return;
+    String cHex = extractJsonStringField(obj, "color_hex", filPos);
+    cHex.replace("#", ""); cHex.toUpperCase();
+    if (targetHex.length() == 6 && cHex != targetHex) return;
+
+    bool idMatch = (matId.length() == 5 && obj.indexOf(matId) >= 0);
+    String vName = "";
+    int venPos = obj.indexOf("\"vendor\"", filPos);
+    if (venPos >= 0) vName = extractJsonStringField(obj, "name", venPos);
+    bool brandMatch = (dispBrand.length() > 0 && dispBrand != "Generic" && vName.equalsIgnoreCase(dispBrand));
+    if (!idMatch && !brandMatch) return;
+
+    String preFil = obj.substring(0, filPos);
+    float sidF = extractJsonNumberField(preFil, "id", 0);
+    if (sidF <= 0.0f) {
+      int postFil = obj.indexOf("}", filPos);
+      if (venPos >= 0 && postFil >= 0) postFil = obj.indexOf("}", postFil + 1);
+      if (postFil >= 0) sidF = extractJsonNumberField(obj, "id", postFil);
     }
-    return false;
+    int candSid = (sidF > 0.0f && sidF < 100000.0f) ? (int)round(sidF) : 0;
+    if (!matched || (candSid > 0 && (foundSpoolId == 0 || candSid < foundSpoolId))) {
+      matched = true;
+      if (candSid > 0) foundSpoolId = candSid;
+      float rem = extractJsonNumberField(obj, "remaining_weight", 0);
+      if (rem >= 0.0f) foundRemG = rem;
+      String fName = extractJsonStringField(obj, "name", filPos);
+      if (fName.length() > 0) foundName = fName;
+      if (vName.length() > 0) foundBrand = vName;
+    }
   };
 
   unsigned long startMs = millis();
-  while (http.connected() && (millis() - startMs < 4000)) {
+  while ((http.connected() || stream->available()) && (millis() - startMs < 5000)) {
     while (stream->available()) {
-      win += (char)stream->read();
-      if (win.length() > 1900) {
-        if (win.indexOf(matId) >= 0) {
-          unsigned long extraMs = millis();
-          while (stream->available() && win.length() < 2350 && (millis() - extraMs < 250)) {
-            win += (char)stream->read();
-          }
+      char ch = (char)stream->read();
+      if (depth == 0) {
+        if (ch == '{') { depth = 1; obj = "{"; inStr = false; esc = false; }
+        continue;
+      }
+      if (obj.length() < 1600) obj += ch;
+      if (esc) { esc = false; continue; }
+      if (ch == '\\' && inStr) { esc = true; continue; }
+      if (ch == '"') { inStr = !inStr; continue; }
+      if (!inStr) {
+        if (ch == '{') depth++;
+        else if (ch == '}') {
+          depth--;
+          if (depth == 0) { evalObj(); obj = ""; }
         }
-        if (checkWindow()) break;
-        win.remove(0, 700);
       }
     }
-    
     if (!stream->available()) delay(5);
   }
-  checkWindow();
   http.end();
 
   if (matched) {
@@ -419,22 +420,24 @@ bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) 
       dispBrand = foundBrand;
       dispType  = foundName + " (" + matId + ")";
       File f = LittleFS.open("/idmap.txt", "a");
-      if (f) {
-        f.println(matId + "|" + foundBrand + "|" + foundName);
-        f.close();
-      }
+      if (f) { f.println(matId + "|" + foundBrand + "|" + foundName); f.close(); }
     }
-    if (foundSpoolId > 0) { dispSpoolId = foundSpoolId; if (lastTagSerial.length() == 6) saveFactorySerialMap(lastTagSerial, foundSpoolId); } if (foundRemG >= 0.0f) { dispSpoolRemG = foundRemG;
+    if (foundSpoolId > 0) {
+      dispSpoolId = foundSpoolId;
+      if (lastTagSerial.length() == 6) saveFactorySerialMap(lastTagSerial, foundSpoolId);
+    }
+    if (foundRemG >= 0.0f) {
+      dispSpoolRemG = foundRemG;
       String baseSize = dispSize;
-      baseSize.replace(" ", "");
-      baseSize.toLowerCase();
+      int sIdx2 = baseSize.indexOf('/');
+      if (sIdx2 >= 0) baseSize = baseSize.substring(sIdx2 + 1);
+      baseSize.replace(" ", ""); baseSize.toLowerCase();
       dispSize = String((int)round(foundRemG)) + "g / " + baseSize;
     }
-    Serial.println("Spoolman live match: " + foundBrand + " - " + foundName + " (" + dispSize + ")");
+    Serial.println("Spoolman live match #" + String(dispSpoolId) + ": " + foundBrand + " - " + foundName + " (" + dispSize + ")");
   }
   return matched;
 }
-
 void lookupMaterialInDb(const String &matId) {
   if (LittleFS.exists("/idmap.txt")) {
     File f = LittleFS.open("/idmap.txt", "r");
