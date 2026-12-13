@@ -724,20 +724,83 @@ namespace CFS_RFID
             WriteSpoolData(MaterialID, MaterialColor, GetMaterialLength(MaterialWeight));
         }
 
-        private void BtnColor_Click(object sender, EventArgs e)
+        private void OpenWindowsColorPalette(List<SpoolmanItem> spools = null)
         {
-            ColorDialog dlg = new ColorDialog
+            var custom = new List<int>();
+            if (spools != null)
             {
-                AllowFullOpen = true,
-                FullOpen = true,
-                AnyColor = true,
-                Color = ColorTranslator.FromHtml("#" + MaterialColor)
-            };
-            if (dlg.ShowDialog() == DialogResult.OK)
-            {
-                btnColor.BackColor = dlg.Color;
-                MaterialColor = (dlg.Color.ToArgb() & 0x00FFFFFF).ToString("X6");
+                foreach (var sp in spools)
+                {
+                    if (sp.ColorHex != null && sp.ColorHex.Length == 6 && custom.Count < 16)
+                    {
+                        try {
+                            Color col = ColorTranslator.FromHtml("#" + sp.ColorHex);
+                            int bgr = col.R | (col.G << 8) | (col.B << 16);
+                            if (!custom.Contains(bgr)) custom.Add(bgr);
+                        } catch { }
+                    }
+                }
             }
+            ColorDialog dlg = new ColorDialog { AllowFullOpen = true, FullOpen = true, AnyColor = true, Color = ColorTranslator.FromHtml("#" + MaterialColor) };
+            if (custom.Count > 0) dlg.CustomColors = custom.ToArray();
+            if (dlg.ShowDialog(this) == DialogResult.OK)
+            {
+                MaterialColor = (dlg.Color.ToArgb() & 0x00FFFFFF).ToString("X6");
+                btnColor.BackColor = dlg.Color;
+            }
+        }
+
+        private async void BtnColor_Click(object sender, EventArgs e)
+        {
+            if (!Settings.GetSetting("EnableSm", false)) { OpenWindowsColorPalette(); return; }
+            List<SpoolmanItem> all = new List<SpoolmanItem>();
+            try { all = await FetchSpoolmanItemsAsync(); } catch { }
+            if (all.Count == 0) { OpenWindowsColorPalette(); return; }
+
+            string matId = (MaterialID ?? "").Trim(), vTxt = (vendorName.Text ?? "").Trim(), mTxt = (materialName.Text ?? "").Trim();
+            var matching = all.FindAll(sp =>
+                (!string.IsNullOrEmpty(matId) && sp.CrealityDbId == matId) ||
+                (string.Equals(sp.Vendor, vTxt, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(mTxt) && (string.Equals(sp.FilamentName, mTxt, StringComparison.OrdinalIgnoreCase) || sp.FilamentName.IndexOf(mTxt, StringComparison.OrdinalIgnoreCase) >= 0 || mTxt.IndexOf(sp.FilamentName, StringComparison.OrdinalIgnoreCase) >= 0))
+            );
+            var otherHexes = new List<string>();
+            foreach (var sp in all)
+                if (!string.IsNullOrEmpty(sp.ColorHex) && !matching.Exists(x => x.ColorHex == sp.ColorHex) && !otherHexes.Contains(sp.ColorHex))
+                    otherHexes.Add(sp.ColorHex);
+
+            bool openWinPalette = false;
+            using (Form dlg = new Form { Text = "Spoolman-Farbe wählen", Size = new Size(360, 340), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, BackColor = ColorTranslator.FromHtml("#F4F4F4") })
+            {
+                var panel = new FlowLayoutPanel { Location = new Point(12, 10), Size = new Size(320, 242), AutoScroll = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+                panel.Controls.Add(new Label { Text = matching.Count > 0 ? $"Farben für {vTxt} {mTxt} in Spoolman:" : $"Keine Spule für {vTxt} {mTxt} – alle Spoolman-Farben:", AutoSize = true, Font = new Font("Microsoft Sans Serif", 8.5F, FontStyle.Bold), Margin = new Padding(0, 2, 0, 6) });
+                foreach (var sp in matching)
+                {
+                    var row = new Button { Size = new Size(296, 32), TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(34, 0, 4, 0), BackColor = Color.White, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Text = $"#{sp.Id} · #{sp.ColorHex} ({Math.Round(sp.RemainingWeight)}g übrig)" };
+                    var sw = new Panel { Location = new Point(6, 5), Size = new Size(22, 20), BorderStyle = BorderStyle.FixedSingle };
+                    try { sw.BackColor = ColorTranslator.FromHtml("#" + sp.ColorHex); } catch { sw.BackColor = Color.Gray; }
+                    row.Controls.Add(sw);
+                    var picked = sp;
+                    row.Click += (s2, e2) => { MaterialColor = picked.ColorHex; btnColor.BackColor = sw.BackColor; SetActiveSpoolmanSpool(picked.Id, $"{picked.Vendor} {picked.FilamentName} | {Math.Round(picked.RemainingWeight)}g left"); dlg.Close(); };
+                    panel.Controls.Add(row);
+                }
+                if (matching.Count > 0 && otherHexes.Count > 0)
+                    panel.Controls.Add(new Label { Text = "Weitere definierte Farben in Spoolman:", AutoSize = true, Font = new Font("Microsoft Sans Serif", 8.5F, FontStyle.Bold), Margin = new Padding(0, 10, 0, 6) });
+                foreach (var hx in otherHexes)
+                {
+                    var row = new Button { Size = new Size(296, 30), TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(34, 0, 4, 0), BackColor = Color.White, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Text = $"#{hx}" };
+                    var sw = new Panel { Location = new Point(6, 4), Size = new Size(22, 20), BorderStyle = BorderStyle.FixedSingle };
+                    try { sw.BackColor = ColorTranslator.FromHtml("#" + hx); } catch { sw.BackColor = Color.Gray; }
+                    row.Controls.Add(sw);
+                    string chosenHex = hx;
+                    row.Click += (s2, e2) => { MaterialColor = chosenHex; btnColor.BackColor = sw.BackColor; dlg.Close(); };
+                    panel.Controls.Add(row);
+                }
+                Button btnNew = new Button { Text = "Neue Farbe wählen (Windows-Farbpalette)...", Location = new Point(12, 260), Size = new Size(320, 32), BackColor = ColorTranslator.FromHtml("#1976D2"), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = new Font("Microsoft Sans Serif", 8.5F, FontStyle.Bold), Cursor = Cursors.Hand };
+                btnNew.Click += (s2, e2) => { openWinPalette = true; dlg.Close(); };
+                dlg.Controls.Add(panel);
+                dlg.Controls.Add(btnNew);
+                dlg.ShowDialog(this);
+            }
+            if (openWinPalette) OpenWindowsColorPalette(all);
         }
 
         private void MaterialWeight_SelectedIndexChanged(object sender, EventArgs e)
@@ -996,13 +1059,13 @@ namespace CFS_RFID
                     return;
                 }
                 typeMatches.Sort((a, b) => ColorDistSq(a.ColorHex, wantHex).CompareTo(ColorDistSq(b.ColorHex, wantHex)));
-                var close = typeMatches.FindAll(sp => ColorDistSq(sp.ColorHex, wantHex) <= 3600);
-                if (close.Count == 1)
+                var close = typeMatches.FindAll(sp => ColorDistSq(sp.ColorHex, wantHex) <= 400); var near = typeMatches.FindAll(sp => ColorDistSq(sp.ColorHex, wantHex) <= 10000);
+                if (close.Count == 1 && near.Count == 1)
                 {
                     var sp = close[0];
                     SetActiveSpoolmanSpool(sp.Id, $"{sp.Vendor} {sp.FilamentName} | {Math.Round(sp.RemainingWeight)}g left");
                 }
-                else if (close.Count > 1)
+                else if (near.Count > 0) { close = near; } if (false)
                 {
                     close.Sort((a, b) => a.RemainingWeight.CompareTo(b.RemainingWeight));
                     var best = close[0];
