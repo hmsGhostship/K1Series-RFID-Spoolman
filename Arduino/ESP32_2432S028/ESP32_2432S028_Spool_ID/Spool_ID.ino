@@ -269,8 +269,8 @@ String lastTagSerial = "";
 int lookupFactorySerialMap(const String &sn) {
   if (sn.length() != 6 || !LittleFS.exists("/factory_map.txt")) return 0;
   File f = LittleFS.open("/factory_map.txt", "r");
-  if (!f) return 0;
-  String pref = sn + "=";
+  if (!f) return 0; String cUp0 = dispColor; cUp0.replace("#",""); cUp0.toUpperCase(); String mKey = (spoolData.length() >= 17 ? spoolData.substring(12, 17) : "") + "_" + cUp0 + "_" + sn;
+  String pref = mKey + "=";
   int found = 0;
   while (f.available()) {
     String ln = f.readStringUntil('\n'); ln.trim();
@@ -281,12 +281,12 @@ int lookupFactorySerialMap(const String &sn) {
 }
 
 void saveFactorySerialMap(const String &sn, int sid) {
-  if (sn.length() != 6 || sid <= 0) return;
+  if (sn.length() != 6 || sid <= 0) return; String cUp0 = dispColor; cUp0.replace("#",""); cUp0.toUpperCase(); String mKey = (spoolData.length() >= 17 ? spoolData.substring(12, 17) : "") + "_" + cUp0 + "_" + sn;
   String out = "";
   if (LittleFS.exists("/factory_map.txt")) {
     File f = LittleFS.open("/factory_map.txt", "r");
     if (f) {
-      String pref = sn + "=";
+      String pref = mKey + "=";
       while (f.available()) {
         String ln = f.readStringUntil('\n'); ln.trim();
         if (ln.length() > 0 && !ln.startsWith(pref)) out += ln + "\n";
@@ -294,7 +294,7 @@ void saveFactorySerialMap(const String &sn, int sid) {
       f.close();
     }
   }
-  out += sn + "=" + String(sid) + "\n";
+  out += mKey + "=" + String(sid) + "\n";
   File wf = LittleFS.open("/factory_map.txt", "w");
   if (wf) { wf.print(out); wf.close(); }
 }
@@ -379,7 +379,7 @@ bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) 
         cHex.replace("#", "");
         cHex.toUpperCase();
 
-        bool needsSn = (lastTagSerial.length() == 6 && dispSpoolId == 0); bool snOk = (!needsSn || (regPos >= 0 && win.indexOf(lastTagSerial, spObjStart) >= 0)); if (snOk && (!matched || (targetHex.length() == 6 && cHex == targetHex))) {
+        bool needsSn = (lastTagSerial.length() == 6 && dispSpoolId == 0); bool snOk = (!needsSn || (regPos >= 0 && win.indexOf(lastTagSerial, spObjStart) >= 0 && targetHex.length() == 6 && cHex == targetHex)); if (snOk && (!matched || (targetHex.length() == 6 && cHex == targetHex))) {
           matched = true;
           if (sidF > 0.0f && sidF < 100000.0f) foundSpoolId = (int)round(sidF); if (rem >= 0.0f) foundRemG = rem;
           if (fName.length() > 0) foundName = fName;
@@ -1065,7 +1065,7 @@ void loop() {
       lastTagSerial = (tagStr.length() >= 34) ? tagStr.substring(28, 34) : "";
       String tagRes = (tagStr.length() >= 40) ? tagStr.substring(34, 40) : "";
       int tagSid = lastTagSerial.toInt();
-      int mappedSid = lookupFactorySerialMap(lastTagSerial);
+      spoolData = tagStr; int mappedSid = lookupFactorySerialMap(lastTagSerial);
       if (mappedSid > 0) { dispSpoolId = mappedSid; }
       else if (tagRes == "534D00" && tagSid > 0 && tagSid < 100000) { dispSpoolId = tagSid; }
       else if (tagSid > 1 && tagSid < 100000) { dispSpoolId = tagSid; }
