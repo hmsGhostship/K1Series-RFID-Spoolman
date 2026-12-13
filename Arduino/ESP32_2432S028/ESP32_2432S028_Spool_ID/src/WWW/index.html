@@ -1283,11 +1283,11 @@
       </div>
     </div>
   </center>
-  <dialog id="smColorDialog">
+  <dialog id="smColorDialog" style="margin:auto; border:1px solid #CBD5E1; border-radius:12px; padding:0; width:92%; max-width:440px; box-shadow:0 12px 32px rgba(0,0,0,.28);">
     <center>
-      <div class="main" style="max-width:400px; padding:12px;">
+      <div class="main" style="max-width:440px; padding:16px;">
         <div style="font-weight:bold; font-size:15px; margin-bottom:8px;">Spoolman-Farbe waehlen</div>
-        <div id="smColorList" style="max-height:230px; overflow-y:auto; text-align:left;"></div>
+        <div id="smColorList" style="max-height:55vh; min-height:260px; overflow-y:auto; text-align:left; font-size:14px;"></div>
         <div style="margin-top:10px; display:flex; gap:8px; justify-content:center;">
           <input type="button" class="btn" style="background-color:#1976D2; padding:8px 14px; font-size:13px;" value="Neue Farbe (Farbpalette)..." onclick="openNativeColorPicker()">
           <input type="button" class="btn" style="background-color:#64748B; padding:8px 14px; font-size:13px;" value="Abbrechen" onclick="document.getElementById('smColorDialog').close()">
