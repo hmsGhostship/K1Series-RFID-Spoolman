@@ -334,7 +334,7 @@ bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) 
       prefix.toLowerCase();
       bool brandHexMatch = (dispBrand.length() > 0 && dispBrand != "Generic" && targetHex.length() == 6 && win.indexOf(dispBrand, max(0, idPos - 400)) >= 0 && win.indexOf(targetHex, max(0, idPos - 400)) >= 0); if (prefix.indexOf("id") >= 0 || brandHexMatch) {
         int objStart = win.lastIndexOf("\"remaining_weight\"", idPos);
-        if (objStart < 0) objStart = max(0, idPos - 500); int spObjStart = win.lastIndexOf("{\"id\":", objStart); if (spObjStart < 0) spObjStart = max(0, objStart - 120); float sidF = extractJsonNumberField(win, "id", spObjStart);
+        if (objStart < 0) objStart = max(0, idPos - 500); int regPos = win.lastIndexOf("\"registered\"", idPos); int spObjStart = (regPos >= 0) ? win.lastIndexOf("\"id\"", regPos) : max(0, objStart - 180); float sidF = (spObjStart >= 0) ? extractJsonNumberField(win, "id", spObjStart) : 0.0f;
         float rem = extractJsonNumberField(win, "remaining_weight", objStart);
         int filPos = win.indexOf("\"filament\"", objStart);
         int basePos = (filPos >= 0) ? filPos : objStart;
@@ -350,7 +350,7 @@ bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) 
           if (sidF > 0.0f && sidF < 100000.0f) foundSpoolId = (int)round(sidF); if (rem >= 0.0f) foundRemG = rem;
           if (fName.length() > 0) foundName = fName;
           if (vName.length() > 0) foundBrand = vName;
-          if (targetHex.length() == 6 && cHex == targetHex) return true;
+          return true;
         }
       }
     }
