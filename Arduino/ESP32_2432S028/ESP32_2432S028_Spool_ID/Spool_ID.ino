@@ -372,7 +372,7 @@ bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) 
         win.remove(0, 700);
       }
     }
-    if (matched && targetHex.length() == 6) break;
+    
     if (!stream->available()) delay(5);
   }
   checkWindow();
