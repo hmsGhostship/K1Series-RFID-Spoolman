@@ -357,6 +357,95 @@
       }).catch(() => {});
     }
 
+    let _smCacheArr = null, _smCacheTs = 0, _smAutoTimer = null, _smManualLock = false;
+    function openSpoolmanFiltered() {
+      const tSel = document.getElementById("materialType");
+      const q = (tSel && tSel.options[tSel.selectedIndex]) ? tSel.options[tSel.selectedIndex].text : "";
+      openSpoolman();
+      setTimeout(() => {
+        const s = document.getElementById("smSearch");
+        if (s && q) { s.value = q; filterSpoolman(); }
+      }, 250);
+    }
+    function scheduleSpoolmanAutoCheck(delayMs) {
+      if (_smAutoTimer) clearTimeout(_smAutoTimer);
+      _smAutoTimer = setTimeout(runSpoolmanAutoCheck, delayMs || 350);
+    }
+    async function runSpoolmanAutoCheck() {
+      const smEl = document.getElementById("spoolman_host");
+      if (!smEl || !smEl.value.trim()) return;
+      const tSel = document.getElementById("materialType");
+      const bSel = document.getElementById("materialBrand");
+      const cEl = document.getElementById("materialColor");
+      const badge = document.getElementById("activeSpoolBadge");
+      if (!tSel || !bSel || !cEl || !badge) return;
+      const matId = String(tSel.value || "").trim();
+      const brand = String(bSel.value || "").trim().toLowerCase();
+      const typeTxt = (tSel.options[tSel.selectedIndex] ? tSel.options[tSel.selectedIndex].text : "").trim().toLowerCase();
+      const wantHex = String(cEl.value || "").replace("#", "").toUpperCase();
+      if (!matId && !typeTxt) return;
+      try {
+        if (!_smCacheArr || (Date.now() - _smCacheTs) > 10000) {
+          const res = await fetch("/spoolman");
+          if (!res.ok) return;
+          _smCacheArr = await res.json();
+          _smCacheTs = Date.now();
+        }
+        const matches = [];
+        for (const sp of (_smCacheArr || [])) {
+          if (!sp || sp.archived === true) continue;
+          const fil = sp.filament || {};
+          const com = (sp.comment || "") + " " + (fil.comment || "");
+          const m = com.match(/(?:Creality\s*DB\s*ID|id)\s*[:=#]\s*(\d{5})/i);
+          const fVendor = ((fil.vendor && fil.vendor.name) ? fil.vendor.name : "").trim().toLowerCase();
+          const fName = String(fil.name || "").trim().toLowerCase();
+          const idMatch = (m && m[1] === matId);
+          const nameMatch = (!m && brand && typeTxt && fVendor === brand && (fName === typeTxt || fName.includes(typeTxt) || typeTxt.includes(fName)));
+          if (!idMatch && !nameMatch) continue;
+          let rawHex = (fil.color_hex || (Array.isArray(fil.multi_color_hexes) ? fil.multi_color_hexes[0] : (fil.multi_color_hexes || "").split(",")[0]) || "") + "";
+          let hex = rawHex.trim().replace(/^#/, "").toUpperCase();
+          if (hex.length === 8) hex = hex.substring(0, 6);
+          if (hex.length === 6 && wantHex.length === 6 && hex !== wantHex) {
+            const dr = Math.abs(parseInt(hex.slice(0,2),16) - parseInt(wantHex.slice(0,2),16));
+            const dg = Math.abs(parseInt(hex.slice(2,4),16) - parseInt(wantHex.slice(2,4),16));
+            const db = Math.abs(parseInt(hex.slice(4,6),16) - parseInt(wantHex.slice(4,6),16));
+            if (dr > 35 || dg > 35 || db > 35) continue;
+          }
+          matches.push(sp);
+        }
+        if (matches.length === 1) {
+          const sp = matches[0], fil = sp.filament || {};
+          const v = (fil.vendor && fil.vendor.name) ? fil.vendor.name : "";
+          setActiveSpoolmanSpool(sp.id, (v ? v + " " : "") + (fil.name || "") + " | " + Math.round(sp.remaining_weight || 0) + "g left");
+        } else if (matches.length > 1) {
+          matches.sort((a, b) => (a.remaining_weight || 0) - (b.remaining_weight || 0));
+          const best = matches[0];
+          setActiveSpoolmanSpool(best.id, Math.round(best.remaining_weight || 0) + "g left + " + (matches.length - 1) + " more (click to choose)");
+          badge.style.background = "#FEF3C7";
+          badge.style.borderColor = "#FCD34D";
+          badge.style.color = "#92400E";
+        } else {
+          activeSpoolmanId = 0;
+          badge.style.background = "#F1F5F9";
+          badge.style.borderColor = "#CBD5E1";
+          badge.style.color = "#475569";
+          badge.innerText = "Spoolman: Not found yet (use Add to Spoolman)";
+        }
+      } catch (e) {}
+    }
+    document.addEventListener("change", function(ev) {
+      if (ev.target && (ev.target.id === "materialBrand" || ev.target.id === "materialType" || ev.target.id === "materialColor")) {
+        _smManualLock = false;
+        scheduleSpoolmanAutoCheck(150);
+      }
+    });
+    document.addEventListener("input", function(ev) {
+      if (ev.target && ev.target.id === "materialColor") {
+        _smManualLock = false;
+        scheduleSpoolmanAutoCheck(350);
+      }
+    });
+
     function sendData() {
       document.getElementById("message").innerHTML = "<label class=\"msg\">Saving spool settings...</label>";
       var materialBrand = document.getElementById("materialBrand").value;
@@ -404,6 +493,7 @@
       document.getElementById("types").innerHTML = "<select name=\"materialType\" id=\"materialType\">" + filaments + "</select>";
     }
     function loadCache() {
+      setTimeout(() => scheduleSpoolmanAutoCheck(300), 600);
       if (localStorage.getItem("materialBrand") == null) {
         loadFilaments("");
         document.getElementById("types").innerHTML = "<select name=\"materialType\" id=\"materialType\">" + filaments + "</select>";
@@ -513,7 +603,7 @@
           document.getElementById("btnSmAddSubmit").disabled = false;
           if (this.status == 200) {
             const mId = String(this.responseText || "").match(/Spool\s*#(\d+)/i);
-            if (mId) setActiveSpoolmanSpool(parseInt(mId[1], 10), grams + "g");
+            if (mId) _smCacheArr = null; setActiveSpoolmanSpool(parseInt(mId[1], 10), grams + "g");
             document.getElementById("smAddDialog").close();
             document.getElementById("message").innerHTML = "<label class=\"msg\">" + this.responseText + "</label>";
             setTimeout(function () { document.getElementById("message").innerHTML = "<label class=\"msg\">&nbsp;</label>"; }, 5000);
@@ -1097,7 +1187,7 @@
       </table>
       <br>
       <div id="message"><label class="msg">&nbsp;</label></div>
-      <div id="activeSpoolBadge" style="margin:8px auto 2px auto; padding:6px 12px; max-width:340px; border-radius:6px; background:#EEF2FF; border:1px solid #C7D2FE; color:#1E3A8A; font-size:13px; font-weight:600;">Spoolman Spool: Not linked</div>
+      <div id="activeSpoolBadge" onclick="openSpoolmanFiltered()" title="Click to choose spool in Spoolman" style="cursor:pointer; margin:8px auto 2px auto; padding:6px 12px; max-width:360px; border-radius:6px; background:#EEF2FF; border:1px solid #C7D2FE; color:#1E3A8A; font-size:13px; font-weight:600;">Spoolman Spool: Not linked</div>
       <input type="submit" class="btn" value="Reset" onClick="clearCache()">
       <input id="applyBtn" type="submit" class="btn" value="Apply" onClick="sendData()">
       <input type="button" class="btn" style="background-color:#B71C1C;" value="Erase Tag" onClick="armEraseTag()">
