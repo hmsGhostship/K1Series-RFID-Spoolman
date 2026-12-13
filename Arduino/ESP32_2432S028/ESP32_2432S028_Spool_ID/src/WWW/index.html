@@ -451,7 +451,7 @@
         row.appendChild(sw); row.appendChild(txt);
         row.onclick = () => {
           document.getElementById("materialColor").value = "#" + it.hx;
-          setActiveSpoolmanSpool(it.sp.id, (vName ? vName + " " : "") + (it.fil.name || "") + " | " + Math.round(it.sp.remaining_weight || 0) + "g left");
+          const sameCol = matching.filter(m => _colorDistSq(m.hx, it.hx) <= 400); const moreTxt = sameCol.length > 1 ? (" + " + (sameCol.length - 1) + " more (click to choose)") : ""; setActiveSpoolmanSpool(it.sp.id, (vName ? vName + " " : "") + (it.fil.name || "") + " | " + Math.round(it.sp.remaining_weight || 0) + "g left" + moreTxt);
           document.getElementById("smColorDialog").close();
         };
         listEl.appendChild(row);
