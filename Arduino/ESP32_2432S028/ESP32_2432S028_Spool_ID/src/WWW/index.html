@@ -218,12 +218,20 @@
       const colorHex = "#" + raw.substring(18, 24);
       const lenStr = raw.substring(24, 28);
       const serialNumStr = raw.substring(28, 34);
-      const tagSpoolId = (/^\d{6}$/.test(serialNumStr) && parseInt(serialNumStr, 10) > 0 && parseInt(serialNumStr, 10) < 100000) ? parseInt(serialNumStr, 10) : 0;
-      if (tagSpoolId > 0) {
-        setActiveSpoolmanSpool(tagSpoolId, "from tag");
-        lookupSpoolBySerialId(tagSpoolId);
+      const resHex = raw.substring(34, 40).toUpperCase();
+      const rawSid = (/^\d{6}$/.test(serialNumStr)) ? parseInt(serialNumStr, 10) : 0;
+      const customSid = (resHex === "534D00" && rawSid > 0 && rawSid < 100000) ? rawSid : ((rawSid > 1 && rawSid < 100000) ? rawSid : 0);
+      if (customSid > 0) {
+        setActiveSpoolmanSpool(customSid, "from tag");
+        lookupSpoolBySerialId(customSid);
       } else {
         setActiveSpoolmanSpool(0, "");
+        const mKey = matId + "_" + hexRaw.toUpperCase() + "_" + serialNumStr;
+        fetch("/factory_map").then(r => r.ok ? r.text() : "").then(txt => {
+          const line = txt.split(/\r?\n/).find(l => l.startsWith(mKey + "="));
+          const mSid = line ? parseInt(line.split("=")[1], 10) : 0;
+          if (mSid > 0) { setActiveSpoolmanSpool(mSid, "factory tag"); lookupSpoolBySerialId(mSid); }
+        }).catch(() => {});
       }
       document.getElementById("materialColor").value = /^#[0-9A-Fa-f]{6}$/.test(colorHex) ? colorHex : "#0000FF";
       document.getElementById("materialWeight").value = lenToWeight(lenStr);

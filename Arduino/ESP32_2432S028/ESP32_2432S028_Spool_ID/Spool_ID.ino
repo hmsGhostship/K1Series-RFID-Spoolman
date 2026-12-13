@@ -264,12 +264,12 @@ float extractJsonNumberField(const String &src, const String &key, int searchFro
 
 int dispSpoolId = 0;
 float dispSpoolRemG = -1.0f;
-String lastTagSerial = "";
+String lastTagSerial = ""; String lastTagMatId = "";
 
 int lookupFactorySerialMap(const String &sn) {
   if (sn.length() != 6 || !LittleFS.exists("/factory_map.txt")) return 0;
   File f = LittleFS.open("/factory_map.txt", "r");
-  if (!f) return 0; String cUp0 = dispColor; cUp0.replace("#",""); cUp0.toUpperCase(); String mKey = (spoolData.length() >= 17 ? spoolData.substring(12, 17) : "") + "_" + cUp0 + "_" + sn;
+  if (!f) return 0; String cUp0 = dispColor; cUp0.replace("#",""); cUp0.toUpperCase(); String mKey = (lastTagMatId.length() == 5 ? lastTagMatId : (spoolData.length() >= 17 ? spoolData.substring(12, 17) : "")) + "_" + cUp0 + "_" + sn;
   String pref = mKey + "=";
   int found = 0;
   while (f.available()) {
@@ -281,7 +281,7 @@ int lookupFactorySerialMap(const String &sn) {
 }
 
 void saveFactorySerialMap(const String &sn, int sid) {
-  if (sn.length() != 6 || sid <= 0) return; String cUp0 = dispColor; cUp0.replace("#",""); cUp0.toUpperCase(); String mKey = (spoolData.length() >= 17 ? spoolData.substring(12, 17) : "") + "_" + cUp0 + "_" + sn;
+  if (sn.length() != 6 || sid <= 0) return; String cUp0 = dispColor; cUp0.replace("#",""); cUp0.toUpperCase(); String mKey = (lastTagMatId.length() == 5 ? lastTagMatId : (spoolData.length() >= 17 ? spoolData.substring(12, 17) : "")) + "_" + cUp0 + "_" + sn;
   String out = "";
   if (LittleFS.exists("/factory_map.txt")) {
     File f = LittleFS.open("/factory_map.txt", "r");
@@ -749,6 +749,7 @@ void setup() {
   }
 
   if (spoolData.length() >= 34) { unsigned long wMs = millis(); while (WiFi.status() != WL_CONNECTED && millis() - wMs < 4000) delay(100); lookupSpoolmanDirectCpp(spoolData.substring(12, 17), dispType.startsWith("ID:")); updateDisplay(); }
+  webServer.on("/factory_map", HTTP_GET, []() { if (LittleFS.exists("/factory_map.txt")) { File f = LittleFS.open("/factory_map.txt", "r"); if (f) { webServer.streamFile(f, "text/plain"); f.close(); return; } } webServer.send(200, "text/plain", ""); });
   webServer.on("/config", HTTP_GET, handleConfig);
   webServer.on("/index.html", HTTP_GET, handleIndex);
   webServer.on("/", HTTP_GET, handleIndex);
@@ -1059,7 +1060,7 @@ void loop() {
     Serial.println("Read Tag: " + lastReadData + " (" + lastReadStatus + ")");
 
     if (readOk && tagStr.length() >= 28) {
-      String matId = tagStr.substring(12, 17);
+      String matId = tagStr.substring(12, 17); lastTagMatId = matId;
       dispColor = tagStr.substring(18, 24);
       dispSize  = lenToWeightCpp(tagStr.substring(24, 28));
       lastTagSerial = (tagStr.length() >= 34) ? tagStr.substring(28, 34) : "";
@@ -1409,7 +1410,7 @@ void handleSpoolmanAdd() {
 
   int filamentId = -1;
   if (http.begin(baseUrl + "/filament")) {
-    if (http.GET() == 200) filamentId = findJsonIdByName(http.getString(), fullFName, vendorId);
+    if (http.GET() == 200) { String fJson = http.getString(); int candF = findJsonIdByName(fJson, fullFName, vendorId); if (candF > 0) { String hLow = hex; hLow.toLowerCase(); String fLow = fJson; fLow.toLowerCase(); if (fLow.indexOf(hLow) >= 0) filamentId = candF; } }
     http.end();
   }
   if (filamentId == -1 && http.begin(baseUrl + "/filament")) {
