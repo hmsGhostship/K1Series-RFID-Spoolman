@@ -1148,8 +1148,8 @@
           if (this.readyState === XMLHttpRequest.DONE) {
             if (this.status === 200) {
               localStorage.removeItem("lastSyncedDbSig");
-              document.getElementById("dstatus").innerHTML = "Printer DB updated (" + merged.total + " items: +" + merged.added + " new, " + merged.updated + " updated)!";
-              setTimeout(redirect, 1500);
+              console.log("DB Merge Details:", merged); document.getElementById("dstatus").innerHTML = "Printer DB updated (" + merged.total + " items: +" + merged.added + " new, " + merged.updated + " updated)!";
+              setTimeout(redirect, 4000);
             } else {
               document.getElementById("pupload").style.display = "block";
               document.getElementById("supload").style.display = document.getElementById("spoolman_host").value.length > 0 ? "block" : "none";
@@ -1211,7 +1211,7 @@
             localStorage.removeItem("lastSyncedDbSig");
             localStorage.removeItem("lastIdMapSig");
             document.getElementById("dstatus").innerHTML = this.responseText;
-            setTimeout(redirect, 1500);
+            setTimeout(redirect, 4000);
           } else {
             document.getElementById("dstatus").innerHTML = "<font color='#df3840'>HTTP Error</font>";
           }
@@ -1239,7 +1239,7 @@
         if (!upRes.ok) throw new Error("Save failed");
 
         document.getElementById("dstatus").innerHTML = "Spoolman sync complete (" + merged.added + " new, " + merged.updated + " updated)!";
-        setTimeout(redirect, 1500);
+        setTimeout(redirect, 4000);
       } catch (e) {
         document.getElementById("supload").style.display = "block";
         document.getElementById("rbupload").style.display = "block";
@@ -1252,8 +1252,7 @@
       loadDb();
       initConfig();
       setTimeout(function () {
-        pollMode();
-        setInterval(pollMode, 800);
+        setInterval(pollMode, 1000);
       }, 2000);
     });
   </script>

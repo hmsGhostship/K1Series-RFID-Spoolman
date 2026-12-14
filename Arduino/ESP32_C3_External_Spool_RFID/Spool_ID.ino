@@ -1,3 +1,4 @@
+#define LED_BUILTIN_C3 8
 #include <FS.h>
 #include <Wire.h>
 #include <Adafruit_PN532.h>
@@ -8,80 +9,15 @@
 #include <Update.h>
 #include <LittleFS.h>
 #include "src/includes.h"
-#define ST77XX_BLACK 0x0000
-#define ST77XX_WHITE 0xFFFF
-#define ST77XX_RED 0xF800
-#define ST77XX_GREEN 0x07E0
-#define ST77XX_BLUE 0x001F
-#define ST77XX_YELLOW 0xFFE0
-#define ST77XX_ORANGE 0xFD20
-#define ST77XX_CYAN 0x07FF
-struct GFXfont {}; GFXfont FreeSans9pt7b, FreeSansBold9pt7b, FreeSansBold12pt7b; SPIClass touchSpi;
-struct TS_Point { int16_t x, y, z; };
-struct DummyTft {
-  void init(int,int){} void invertDisplay(bool){} void sendCommand(uint8_t,uint8_t*,uint8_t){}
-  void fillScreen(uint16_t){} void fillRect(int,int,int,int,uint16_t){} void drawRect(int,int,int,int,uint16_t){}
-  void fillRoundRect(int,int,int,int,int,uint16_t){} void drawRoundRect(int,int,int,int,int,uint16_t){}
-  void setFont(const GFXfont* = nullptr){} void setTextSize(uint8_t){} void setTextColor(uint16_t){} void setTextColor(uint16_t,uint16_t){}
-  void setCursor(int,int){} void getTextBounds(const String&,int16_t,int16_t,int16_t*,int16_t*,uint16_t* w,uint16_t* h){*w=0;*h=0;}
-  void getTextBounds(const char*,int16_t,int16_t,int16_t*,int16_t*,uint16_t* w,uint16_t* h){*w=0;*h=0;}
-  template<typename T> void print(T){} template<typename T> void println(T){}
-  uint16_t color565(uint8_t r,uint8_t g,uint8_t b){return ((r&0xF8)<<8)|((g&0xFC)<<3)|(b>>3);}
-};
-struct DummyTs { void begin(SPIClass&){} void setRotation(uint8_t){} bool touched(){return false;} TS_Point getPoint(){return {0,0,0};} };
-#include <rom/miniz.h>
-
-// Onboard RGB-LED (Low-Activ: LOW = On, HIGH = Off)
-#define LED_R -1
-#define LED_G -1
-#define LED_B -1
-
-
-// I2C Pins für PN532 (neu auf 27 & 22 statt 21 & 22)
-#define I2C_SDA     27
-#define I2C_SCL     22
-//#define PN532_IRQ   -1
-//#define PN532_RESET -1
-#define SPK_PIN     26   // Onboard speaker connection (or freely selectable)
-#define MODE_PIN    9   // Free pin for your button to GND (with INPUT_PULLUP)
-#define BAT_PIN     -1   // Free ADC1 pin at the second white JST connector (with a 1:1 voltage divider)
-
-// Display-Ausrichtung (0 = Hoch, 1 = Quer, 2 = Hoch 180°, 3 = Quer 180°)
-#define DISPLAY_ROTATION 2
-
-// ESP32-2432S032N Onboard ST7789 LCD (HSPI)
-#define TFT_MOSI    13
-#define TFT_SCLK    14
-#define TFT_CS      15
-#define TFT_DC       2
-#define TFT_RST     -1
-#define TFT_BL      -1
-
-#define TOUCH_CS   33
-#define TOUCH_IRQ  36
-#define TOUCH_CLK  25
-#define TOUCH_MISO 39
-#define TOUCH_MOSI 32
-
-#define BL_BRIGHT       255     // Full brightness (0 - 255)
-#define BL_DIM          30      // Dimmed brightness while idle
-#define DIM_TIMEOUT_MS  30000   // Dim after 30 seconds of inactivity
-
-unsigned long lastActivityMs = 0;
-bool isDisplayDimmed = false;
-bool btnWriteConsumed = false; // Blocks WRITE after a successful write until the button is released
-bool touchBtnPressed  = false; // Merkt sich, ob der Touch-Button gerade gehalten wird
-
-void wakeDisplay() {
-  lastActivityMs = millis();
-  if (isDisplayDimmed) {
-    isDisplayDimmed = false;
-    
-  }
-}
+#define I2C_SDA 4
+#define I2C_SCL 5
 
 Adafruit_PN532 nfc(-1, -1, &Wire);
-DummyTft tft; DummyTs ts;
+void blinkLed(int count = 1, int onMs = 80) {
+  for (int i = 0; i < count; i++) {
+    if (i + 1 < count) delay(60);
+  }
+}
 
 // Current display values
 String dispBrand  = "Generic";
@@ -89,7 +25,6 @@ String dispType   = "PLA";
 String dispSize   = "1 KG";
 String dispColor  = "0000FF";
 String dispMsg    = "Ready...";
-uint16_t dispMsgColor = ST77XX_BLACK;
 
 uint8_t key[6];
 uint8_t ekey[6];
@@ -112,78 +47,20 @@ String SPOOLMAN_HOST = "";
 String SPOOLMAN_PORT = "";
 bool encrypted = false;
 
-bool readMode = true; // Default in setup: READ
-bool eraseMode = false; // One-time tag erase mode (factory default)
-int lastHwState = HIGH;
 String lastReadData = "";
 String lastReadStatus = "";
 unsigned long readSeq = 0;
 
-void playTone(int pin, int freq, int duration) { return;
-  ledcSetup(0, freq, 8);
-  ledcAttachPin(pin, 0);
-  ledcWrite(0, 128);
-  delay(duration);
-  ledcWrite(0, 0);
-}
-
-void beepMode(bool isRead) {
-  if (isRead) {
-    playTone(SPK_PIN, 1200, 100);
-    delay(150);
-    playTone(SPK_PIN, 1200, 100);
-  } else {
-    playTone(SPK_PIN, 800, 300);
-  }
-}
-
 void saveConfig() {
   File file = LittleFS.open("/config.ini", "w");
   if (file) {
-    file.print("\r\nAP_SSID=" + AP_SSID +
-               "\r\nAP_PASS=" + AP_PASS +
-               "\r\nWIFI_SSID=" + WIFI_SSID +
-               "\r\nWIFI_PASS=" + WIFI_PASS +
-               "\r\nWIFI_HOST=" + WIFI_HOSTNAME +
-               "\r\nPRINTER_HOST=" + PRINTER_HOSTNAME +
-               "\r\nSPOOLMAN_HOST=" + SPOOLMAN_HOST +
-               "\r\nSPOOLMAN_HOST=" + SPOOLMAN_HOST +
-               "\r\nSPOOLMAN_PORT=" + SPOOLMAN_PORT +
-               "\r\nMODE=" + String(readMode ? "read" : "write") + "\r\n");
+    file.print("\r\nAP_SSID=" + AP_SSID + "\r\nAP_PASS=" + AP_PASS +
+               "\r\nWIFI_SSID=" + WIFI_SSID + "\r\nWIFI_PASS=" + WIFI_PASS +
+               "\r\nWIFI_HOST=" + WIFI_HOSTNAME + "\r\nPRINTER_HOST=" + PRINTER_HOSTNAME +
+               "\r\nSPOOLMAN_HOST=" + SPOOLMAN_HOST + "\r\nSPOOLMAN_PORT=" + SPOOLMAN_PORT +
+               "\r\nMODE=read\r\n");
     file.close();
   }
-}
-
-bool isWriteActive() {
-  return false;
-}
-
-void updateHwSwitch() {
-  int curState = digitalRead(MODE_PIN);
-  if (curState != lastHwState) {
-    delay(20); // Debounce
-    curState = digitalRead(MODE_PIN);
-    if (curState != lastHwState) {
-      lastHwState = curState;
-      if (lastHwState == HIGH) {
-        btnWriteConsumed = false; // Button released -> re-enable lock
-      }
-      Serial.println(lastHwState == LOW
-        ? "Button: PRESSED (Active Mode: WRITE)"
-        : "Button: RELEASED (Active Mode: READ)");
-      updateDisplay();
-    }
-  }
-}
-
-uint16_t hexTo565(String hex) {
-  hex.replace("#", "");
-  if (hex.length() != 6) return ST77XX_BLUE;
-  uint32_t rgb = strtol(hex.c_str(), NULL, 16);
-  uint8_t r = (rgb >> 16) & 0xFF;
-  uint8_t g = (rgb >> 8) & 0xFF;
-  uint8_t b = rgb & 0xFF;
-  return tft.color565(r, g, b);
 }
 
 String lenToWeightCpp(String lenStr) {
@@ -195,22 +72,6 @@ String lenToWeightCpp(String lenStr) {
   return "250 G";
 }
 
-void printCentered(const String &txt, int y, const GFXfont *font, uint16_t color) {
-  tft.setFont(font);
-  tft.setTextColor(color);
-  int16_t x1, y1;
-  uint16_t w, h;
-  tft.getTextBounds(txt, 0, y, &x1, &y1, &w, &h);
-  tft.setCursor((320 - w) / 2, y);
-  tft.print(txt);
-}
-
-void updateLed(bool writeAct) {
-  int dim = 235; // 255 = off, 235 = pleasantly subtle, 0 = full brightness
-  analogWrite(LED_R, writeAct ? dim : 255);  // Red on WRITE
-  analogWrite(LED_G, writeAct ? 255 : dim);  // Green on READ
-                     // Blue always off
-}
 
 String extractJsonField(const String &chunk, const String &key) {
   int kPos = chunk.indexOf("\"" + key + "\"");
@@ -489,237 +350,17 @@ void lookupMaterialInDb(const String &matId) {
   }
 }
 
-int getBatteryPercent() {
-  if (BAT_PIN < 0) return -1;
-  uint32_t mv = 0;
-  for (int i = 0; i < 8; i++) {
-    mv += analogReadMilliVolts(BAT_PIN);
-    delay(2);
-  }
-  float batVolt = (mv / 8.0f) * 2.0f / 1000.0f; // Factor of 2 due to the 1:1 voltage divider
-  if (batVolt < 2.5f) return -1; // No battery connected / pin floating
-  int pct = (int)((batVolt - 3.30f) / (4.20f - 3.30f) * 100.0f);
-  if (pct > 100) pct = 100;
-  if (pct < 0) pct = 0;
-  return pct;
-}
-
-void drawBatteryIcon(int x, int y, int pct) {
-  if (pct < 0) return;
-  uint16_t col = (pct > 30) ? ST77XX_WHITE : ((pct > 15) ? tft.color565(255, 200, 0) : tft.color565(255, 80, 80));
-  tft.drawRoundRect(x, y, 26, 13, 2, col);
-  tft.fillRect(x + 26, y + 3, 3, 7, col);
-  int fillW = (pct * 22) / 100;
-  if (fillW > 0) tft.fillRect(x + 2, y + 2, fillW, 9, col);
-
-  tft.setFont(&FreeSans9pt7b);
-  tft.setTextColor(col);
-  tft.setCursor(x - 38, y + 12);
-  tft.print(String(pct) + "%");
-}
-
-void printCenteredInBox(const String &txt, int boxX, int boxW, int y, const GFXfont *font, uint16_t color) {
-  tft.setFont(font);
-  tft.setTextColor(color);
-  int16_t x1, y1;
-  uint16_t w, h;
-  tft.getTextBounds(txt, 0, y, &x1, &y1, &w, &h);
-  tft.setCursor(boxX + (boxW - w) / 2, y);
-  tft.print(txt);
-}
-
-unsigned long statusClearMs = 0;
-
-void flashStatusBanner(uint16_t flashCol) {
-  wakeDisplay();
-  if (DISPLAY_ROTATION == 1 || DISPLAY_ROTATION == 3) {
-    tft.fillRoundRect(10, 173, 176, 61, 6, flashCol);
-  } else {
-    tft.fillRoundRect(8, 233, 224, 36, 6, flashCol);
-  }
-  delay(120);
-}
-
-void updateDisplay() {
-  uint16_t bgCol      = tft.color565(24, 28, 36);
-  uint16_t cardCol    = tft.color565(38, 44, 56);
-  uint16_t borderCol  = tft.color565(65, 75, 92);
-  uint16_t labelCol   = tft.color565(160, 174, 192);
-  uint16_t readBadge  = tft.color565(34, 139, 87);
-  uint16_t writeBadge = tft.color565(200, 45, 45);
-  bool writeAct       = isWriteActive();
-  int batPct          = getBatteryPercent();
-
-  wakeDisplay();
-  updateLed(writeAct);
-  tft.fillScreen(bgCol);
-
-  // Separate material name and ID
-  String matName = dispType;
-  String matIdBadge = "";
-  int pOpen = dispType.lastIndexOf('(');
-  int pClose = dispType.lastIndexOf(')');
-  if (pOpen != -1 && pClose > pOpen) {
-    matName = dispType.substring(0, pOpen);
-    matName.trim();
-    matIdBadge = "ID: " + dispType.substring(pOpen + 1, pClose);
-  }
-
-  String hexUpper = dispColor;
-  hexUpper.replace("#", "");
-  hexUpper.toUpperCase();
-  uint16_t spoolCol = hexTo565(dispColor);
-  bool isStatusErr = (dispMsgColor == ST77XX_RED);
-  bool isStatusOk  = (dispMsgColor == tft.color565(46, 125, 50));
-  uint16_t statusBgCol  = isStatusErr ? tft.color565(195, 35, 35) : (isStatusOk ? tft.color565(34, 139, 87) : cardCol);
-  uint16_t statusTxtCol = (isStatusErr || isStatusOk) ? ST77XX_WHITE : tft.color565(180, 192, 208);
-  uint16_t eraseBadge = tft.color565(230, 110, 0);
-  uint16_t headerCol  = eraseMode ? eraseBadge : (writeAct ? writeBadge : readBadge);
-
-    if (DISPLAY_ROTATION == 1 || DISPLAY_ROTATION == 3) {
-    // ================= LANDSCAPE (320 x 240) mit Touch-Button unten rechts =================
-    // 1. Header (y = 6, H = 28)
-    tft.fillRoundRect(10, 6, 300, 28, 6, headerCol);
-    String modeTxt = eraseMode ? "ERASE TAG" : ((lastHwState == LOW || touchBtnPressed) ? "WRITE (BTN)" : (writeAct ? "WRITE MODE" : "READ MODE"));
-    int hdrW = (batPct >= 0) ? 215 : 300;
-    printCenteredInBox(modeTxt, 10, hdrW, 25, &FreeSansBold9pt7b, ST77XX_WHITE);
-    if (batPct >= 0) drawBatteryIcon(274, 13, batPct);
-
-    // 2. BRAND (y = 39, H = 38)
-    tft.fillRoundRect(10, 39, 204, 38, 6, cardCol);
-    tft.drawRoundRect(10, 39, 204, 38, 6, borderCol);
-    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(18, 54); tft.print("BRAND"); if (dispSpoolId > 0) { String smTag = "SM #" + String(dispSpoolId); int16_t bx1,by1; uint16_t bw,bh; tft.getTextBounds(smTag, 0, 54, &bx1, &by1, &bw, &bh); tft.setTextColor(tft.color565(74, 222, 128)); tft.setCursor(206 - bw, 54); tft.print(smTag); }
-    tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(18, 72);
-    tft.print(dispBrand.length() > 17 ? dispBrand.substring(0, 16) + ".." : dispBrand);
-
-    // 3. MATERIAL + ID (y = 82, H = 52)
-    tft.fillRoundRect(10, 82, 204, 52, 6, cardCol);
-    tft.drawRoundRect(10, 82, 204, 52, 6, borderCol);
-    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(18, 97); tft.print("MATERIAL");
-    if (matIdBadge != "") {
-      tft.setTextColor(tft.color565(130, 180, 255)); tft.setCursor(132, 97); tft.print(matIdBadge);
-    }
-    tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(18, 121);
-    tft.print(matName.length() > 18 ? matName.substring(0, 17) + ".." : matName);
-
-    // 4. SIZE (y = 139, H = 28)
-    tft.fillRoundRect(10, 139, 204, 28, 6, cardCol);
-    tft.drawRoundRect(10, 139, 204, 28, 6, borderCol);
-    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(18, 158); tft.print("SIZE:");
-    tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(74, 158); tft.print(dispSize);
-
-    // 5. COLOR rechts (y = 39, H = 128)
-    tft.fillRoundRect(222, 39, 88, 128, 6, cardCol);
-    tft.drawRoundRect(222, 39, 88, 128, 6, borderCol);
-    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(238, 55); tft.print("COLOR");
-    tft.fillRoundRect(232, 63, 68, 76, 6, spoolCol);
-    tft.drawRoundRect(232, 63, 68, 76, 6, ST77XX_WHITE);
-    tft.setFont(&FreeSans9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(231, 160); tft.print("#" + hexUpper);
-
-    // 6. STATUS UNTEN LINKS (x = 10, y = 173, W = 176, H = 61)
-    tft.fillRoundRect(10, 173, 176, 61, 6, statusBgCol);
-    if (!isStatusErr && !isStatusOk) tft.drawRoundRect(10, 173, 176, 61, 6, borderCol);
-    String m = dispMsg.length() > 16 ? dispMsg.substring(0, 15) + ".." : dispMsg;
-    printCenteredInBox(m, 10, 176, 209, &FreeSansBold9pt7b, statusTxtCol);
-
-    // 7. TOUCH-BUTTON UNTEN RECHTS (x = 192, y = 173, W = 118, H = 61)
-    uint16_t btnBg = (touchBtnPressed && !btnWriteConsumed) ? writeBadge : tft.color565(55, 68, 90);
-    tft.fillRoundRect(192, 173, 118, 61, 8, btnBg);
-    tft.drawRoundRect(192, 173, 118, 61, 8, ST77XX_WHITE);
-    if (touchBtnPressed && !btnWriteConsumed) {
-      printCenteredInBox("RELEASE", 192, 118, 198, &FreeSansBold9pt7b, ST77XX_WHITE);
-      printCenteredInBox("-> READ", 192, 118, 220, &FreeSans9pt7b, ST77XX_WHITE);
-    } else {
-      printCenteredInBox("HOLD FOR", 192, 118, 198, &FreeSansBold9pt7b, ST77XX_WHITE);
-      printCenteredInBox("WRITE", 192, 118, 220, &FreeSansBold9pt7b, ST77XX_WHITE);
-    }
-    } else {
-    // ================= PORTRAIT (240 x 320) mit Touch-Button unten =================
-    // 1. Header (y = 6, H = 30)
-    tft.fillRoundRect(8, 6, 224, 30, 6, headerCol);
-    String modeTxt = eraseMode ? "ERASE TAG" : (writeAct ? ((lastHwState == LOW || touchBtnPressed) ? "WRITE (BTN)" : "WRITE MODE") : "READ MODE");
-    int hdrW = (batPct >= 0) ? 145 : 224;
-    printCenteredInBox(modeTxt, 8, hdrW, 27, &FreeSansBold9pt7b, ST77XX_WHITE);
-    if (batPct >= 0) drawBatteryIcon(198, 14, batPct);
-
-    // 2. BRAND (y = 41, H = 42)
-    tft.fillRoundRect(8, 41, 224, 42, 6, cardCol);
-    tft.drawRoundRect(8, 41, 224, 42, 6, borderCol);
-    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(16, 56); tft.print("BRAND"); if (dispSpoolId > 0) { String smTag = "SM #" + String(dispSpoolId); int16_t bx1,by1; uint16_t bw,bh; tft.getTextBounds(smTag, 0, 56, &bx1, &by1, &bw, &bh); tft.setTextColor(tft.color565(74, 222, 128)); tft.setCursor(224 - bw, 56); tft.print(smTag); }
-    tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(16, 76);
-    tft.print(dispBrand.length() > 19 ? dispBrand.substring(0, 18) + ".." : dispBrand);
-
-    // 3. MATERIAL + ID (y = 88, H = 48)
-    tft.fillRoundRect(8, 88, 224, 48, 6, cardCol);
-    tft.drawRoundRect(8, 88, 224, 48, 6, borderCol);
-    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(16, 103); tft.print("MATERIAL");
-    if (matIdBadge != "") {
-      tft.setTextColor(tft.color565(130, 180, 255)); tft.setCursor(148, 103); tft.print(matIdBadge);
-    }
-    tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(16, 127);
-    tft.print(matName.length() > 19 ? matName.substring(0, 18) + ".." : matName);
-
-    // 4. SIZE (y = 141, H = 30)
-    tft.fillRoundRect(8, 141, 224, 30, 6, cardCol);
-    tft.drawRoundRect(8, 141, 224, 30, 6, borderCol);
-    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(16, 161); tft.print("SIZE:");
-    tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(76, 161); tft.print(dispSize);
-
-    // 5. COLOR (y = 176, H = 52)
-    tft.fillRoundRect(8, 176, 224, 52, 6, cardCol);
-    tft.drawRoundRect(8, 176, 224, 52, 6, borderCol);
-    tft.setFont(&FreeSans9pt7b); tft.setTextColor(labelCol); tft.setCursor(16, 195); tft.print("COLOR");
-    tft.setFont(&FreeSansBold9pt7b); tft.setTextColor(ST77XX_WHITE); tft.setCursor(16, 218); tft.print("#" + hexUpper);
-    tft.fillRoundRect(148, 182, 74, 40, 6, spoolCol);
-    tft.drawRoundRect(148, 182, 74, 40, 6, ST77XX_WHITE);
-
-    // 6. STATUS BANNER (y = 233, H = 36)
-    tft.fillRoundRect(8, 233, 224, 36, 6, statusBgCol);
-    if (!isStatusErr && !isStatusOk) tft.drawRoundRect(8, 233, 224, 36, 6, borderCol);
-    String m = dispMsg.length() > 21 ? dispMsg.substring(0, 20) + ".." : dispMsg;
-    printCenteredInBox(m, 8, 224, 256, &FreeSansBold9pt7b, statusTxtCol);
-
-    // 7. TOUCH-BUTTON UNTEN (y = 275, H = 39) -> ersetzt MODE_PIN 0
-    uint16_t btnBg = (touchBtnPressed && !btnWriteConsumed) ? writeBadge : tft.color565(55, 68, 90);
-    tft.fillRoundRect(8, 275, 224, 39, 8, btnBg);
-    tft.drawRoundRect(8, 275, 224, 39, 8, ST77XX_WHITE);
-    String btnLabel = (touchBtnPressed && !btnWriteConsumed) ? "RELEASE -> READ" : "HOLD FOR WRITE";
-    printCenteredInBox(btnLabel, 8, 224, 300, &FreeSansBold9pt7b, ST77XX_WHITE);
-  }
-}
-
 void setup() {
+  pinMode(LED_BUILTIN_C3, OUTPUT);
+  digitalWrite(LED_BUILTIN_C3, HIGH);
   Serial.begin(115200);
-  
-  
-  
-  
-  
-  
-  
-  
-  lastActivityMs = millis();
+  delay(1500);
+  Serial.println("\n=== ESP32-C3 External Spool RFID Reader (Read-Only) ===");
 
-  // 1. Display starten & Spiegelung/Farben für das 2-USB-Board korrigieren
-  pinMode(8, OUTPUT); digitalWrite(8, HIGH);
-  tft.init(240, 320);
-  tft.invertDisplay(false);          // Behebt die falschen/invertierten Farben
-  uint8_t madctl = 0x40 | 0x08;      // Behebt Spiegelung (Rotation 2) + BGR-Farben
-  tft.sendCommand(0x36, &madctl, 1); // Setzt Ausrichtung direkt (ersetzt setRotation)
-
-  // 2. Touchscreen starten (XPT2046 über VSPI)
-  
-  ts.begin(touchSpi);
-  ts.setRotation(DISPLAY_ROTATION);
-
-  Serial.println("ESP32 PN532 setup started");
-  pinMode(MODE_PIN, INPUT_PULLUP);
-  lastHwState = digitalRead(MODE_PIN);
-
-  LittleFS.begin(true); if (LittleFS.exists("/factory_map.txt")) { File tf = LittleFS.open("/factory_map.txt", "r"); String ts = tf ? tf.readString() : ""; if (tf) tf.close(); if (ts.indexOf("=1\n") >= 0 || ts.indexOf("=1\r") >= 0) LittleFS.remove("/factory_map.txt"); }
+  if (!LittleFS.begin(true)) {
+    Serial.println("LittleFS mount failed!");
+  }
   loadConfig();
-  updateDisplay();
-  beepMode(!isWriteActive());
 
   // 3. I2C auf die freien Pins (27, 22) legen & PN532 starten
   Wire.begin(4, 5);
@@ -746,11 +387,14 @@ void setup() {
     WiFi.hostname(WIFI_HOSTNAME);
     WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
     WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+    Serial.print("Connecting to WiFi: " + WIFI_SSID);
     WiFi.begin(WIFI_SSID.c_str(), WIFI_PASS.c_str());
     unsigned long startAttempt = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - startAttempt < 15000) {
       delay(500);
+      Serial.print(".");
     }
+    Serial.println();
     if (WiFi.status() == WL_CONNECTED) {
       connectedToHome = true;
       Serial.print("ESP32 home network IP: ");
@@ -773,16 +417,17 @@ void setup() {
     MDNS.begin(mdnsHost.c_str());
   }
 
-  if (spoolData.length() >= 34) { unsigned long wMs = millis(); while (WiFi.status() != WL_CONNECTED && millis() - wMs < 4000) delay(100); lookupSpoolmanDirectCpp(spoolData.substring(12, 17), dispType.startsWith("ID:")); updateDisplay(); }
   webServer.on("/factory_map", HTTP_GET, []() { String res = "ACTIVE=" + String(dispSpoolId) + "\n"; if (LittleFS.exists("/factory_map.txt")) { File f = LittleFS.open("/factory_map.txt", "r"); if (f) { res += f.readString(); f.close(); } } webServer.send(200, "text/plain", res); });
+  webServer.on("/mode", HTTP_GET, []() {
+    String json = "{\"mode\":\"read\",\"setupMode\":\"read\",\"hwPressed\":false,\"bat\":-1,\"seq\":" + String(readSeq) + ",\"status\":\"" + lastReadStatus + "\",\"data\":\"" + lastReadData + "\"}";
+    webServer.send(200, "application/json", json);
+  });
   webServer.on("/config", HTTP_GET, handleConfig);
   webServer.on("/index.html", HTTP_GET, handleIndex);
   webServer.on("/", HTTP_GET, handleIndex);
   webServer.on("/material_database.json", HTTP_GET, handleDb);
   webServer.on("/spoolman", HTTP_GET, handleSpoolman);
   webServer.on("/spoolman/add", HTTP_POST, handleSpoolmanAdd);
-  webServer.on("/mode", HTTP_GET, handleModeGet);
-  webServer.on("/mode", HTTP_POST, handleModePost);
   webServer.on("/config", HTTP_POST, handleConfigP);
   webServer.on("/spooldata", HTTP_POST, handleSpoolData);
   webServer.on("/display", HTTP_POST, handleDisplayUpdate);
@@ -814,60 +459,6 @@ void setup() {
   });
   webServer.onNotFound(handle404);
   webServer.begin();
-}
-
-void handleTouch() {
-  static unsigned long lastPollMs = 0;
-  static unsigned long lastReleaseMs = 0;
-
-  // Nur alle 30 ms abfragen -> lässt dem PN532 genug Zeit in loop()
-  if (millis() - lastPollMs < 30) return;
-  lastPollMs = millis();
-
-  bool touching = false;
-  TS_Point p;
-  if (ts.touched()) {
-    p = ts.getPoint();
-    // Druck-Filter (z > 300): verhindert Geister-Touches durch Rauschen auf GPIO 36
-    if (p.z > 300 && p.x > 100 && p.y > 100) {
-      touching = true;
-    }
-  }
-
-  if (touching) {
-    lastReleaseMs = millis();
-    int tx, ty;
-    bool hitButton = false;
-
-    if (DISPLAY_ROTATION == 1 || DISPLAY_ROTATION == 3) {
-      tx = constrain(map(p.x, 200, 3800, 0, 320), 0, 319);
-      ty = constrain(map(p.y, 240, 3800, 0, 240), 0, 239);
-      hitButton = (tx >= 185 && ty >= 165);
-    } else {
-      tx = constrain(map(p.x, 3800, 200, 0, 240), 0, 239);
-      ty = constrain(map(p.y, 3800, 240, 0, 320), 0, 319);
-      hitButton = (ty >= 265);
-    }
-
-    if (isDisplayDimmed) {
-      wakeDisplay();
-      return;
-    }
-    wakeDisplay();
-
-    if (hitButton && !touchBtnPressed) {
-      touchBtnPressed = true;
-      Serial.printf("Touch-Button: PRESSED (tx=%d, ty=%d, z=%d)\n", tx, ty, p.z);
-      updateDisplay();
-    }
-  } else {
-    if (touchBtnPressed && (millis() - lastReleaseMs > 80)) {
-      touchBtnPressed = false;
-      btnWriteConsumed = false;
-      Serial.println("Touch-Button: RELEASED (Active Mode: READ)");
-      updateDisplay();
-    }
-  }
 }
 
 unsigned long extLastSeenMs = 0;
@@ -908,53 +499,15 @@ void loop() {
       }
     }
   }
-  // =========================================================================
-  // 1. TASTER, WEBSERVER & DISPLAY-TIMER (Auto-Dim / Status-Reset / Akku)
-  // =========================================================================
-  updateHwSwitch();
   webServer.handleClient();
-  handleTouch();
 
-  // Dim display after 30s of inactivity
-  if (!isDisplayDimmed && (millis() - lastActivityMs > DIM_TIMEOUT_MS)) {
-    isDisplayDimmed = true;
-    
-  }
-
-  // Reset colored status badge to neutral "Ready" after 4s
-  if (statusClearMs > 0 && millis() > statusClearMs) {
-    statusClearMs = 0;
-    dispMsg = "Ready";
-    dispMsgColor = ST77XX_WHITE;
-    uint16_t cardCol   = tft.color565(38, 44, 56);
-    uint16_t borderCol = tft.color565(65, 75, 92);
-    uint16_t txtCol    = tft.color565(180, 192, 208);
-    if (DISPLAY_ROTATION == 1 || DISPLAY_ROTATION == 3) {
-      tft.fillRoundRect(10, 173, 176, 61, 6, cardCol);
-      tft.drawRoundRect(10, 173, 176, 61, 6, borderCol);
-      printCenteredInBox(dispMsg, 10, 176, 209, &FreeSansBold9pt7b, txtCol);
+  static unsigned long lastWifiLogMs = 0;
+  if (millis() - lastWifiLogMs >= 30000) {
+    lastWifiLogMs = millis();
+    if (WiFi.status() == WL_CONNECTED) {
+      Serial.printf("[WiFi] Connected | IP: %s | RSSI: %d dBm\n", WiFi.localIP().toString().c_str(), WiFi.RSSI());
     } else {
-      tft.fillRoundRect(8, 233, 224, 36, 6, cardCol);
-      tft.drawRoundRect(8, 233, 224, 36, 6, borderCol);
-      printCenteredInBox(dispMsg, 8, 224, 256, &FreeSansBold9pt7b, txtCol);
-    }
-
-  }
-
-  // Check battery indicator every 30s (without waking the display)
-  static unsigned long lastBatCheck = 0;
-  static int lastBatPct = -2;
-  if (BAT_PIN >= 0 && millis() - lastBatCheck > 30000) {
-    lastBatCheck = millis();
-    int curBat = getBatteryPercent();
-    if (curBat != lastBatPct) {
-      lastBatPct = curBat;
-      bool wasDim = isDisplayDimmed;
-      updateDisplay();
-      if (wasDim) {
-        isDisplayDimmed = true;
-        
-      }
+      Serial.printf("[WiFi] Disconnected (status=%d) | AP: %s\n", (int)WiFi.status(), WiFi.softAPIP().toString().c_str());
     }
   }
 
@@ -979,7 +532,6 @@ void loop() {
 
   if (uidLength != 4) {
     Serial.println("Unsupported card type");
-    playTone(SPK_PIN, 400, 400);
     lastTagTime = millis();
     return;
   }
@@ -1013,14 +565,12 @@ void loop() {
     }
     authFailStreak = 0;
     Serial.println("Both keys failed");
-    if (!isWriteActive()) {
+    if (!false) {
       lastReadData = "";
       lastReadStatus = "AUTH_FAIL";
       readSeq++;
     }
-    playTone(SPK_PIN, 400, 150);
     delay(200);
-    playTone(SPK_PIN, 400, 150);
     lastTagTime = millis();
     return;
   }
@@ -1078,19 +628,12 @@ void loop() {
       lookupMaterialInDb(matId);
       spoolData = tagStr;
       dispMsg = "Read OK (" + matId + ")"; extLastSeenMs = millis(); int sendSid = (dispSpoolId > 0) ? dispSpoolId : -1; if (sendSid != extActiveSyncedSid) syncExternalSpoolToPrinter(sendSid);
-      dispMsgColor = tft.color565(46, 125, 50);
     } else {
       dispMsg   = "Read FAILED!";
-      dispMsgColor = ST77XX_RED;
     }
-    statusClearMs = millis() + 4000;
-    flashStatusBanner(ST77XX_WHITE);
-    updateDisplay();
 
     if (readOk) {
-      beepMode(true);
     } else {
-      playTone(SPK_PIN, 400, 300);
     }
 
   }
@@ -1120,31 +663,8 @@ void handleDisplayUpdate() {
   if (webServer.hasArg("color")) dispColor = webServer.arg("color");
   if (webServer.hasArg("msg")) {
     dispMsg = webServer.arg("msg");
-    dispMsgColor = tft.color565(46, 125, 50);
   }
-  updateDisplay();
   webServer.send(200, "text/plain", "OK");
-}
-
-void handleModeGet() {
-  updateHwSwitch();
-  bool activeWrite = isWriteActive();
-  int batPct = getBatteryPercent();
-  String curModeStr = eraseMode ? "erase" : (activeWrite ? "write" : "read");
-  String json = "{\"mode\":\"" + curModeStr + "\",";
-  json += "\"setupMode\":\"" + String(readMode ? "read" : "write") + "\",";
-  json += "\"hwPressed\":" + String(lastHwState == LOW ? "true" : "false") + ",";
-  json += "\"bat\":" + String(batPct) + ",";
-  json += "\"seq\":" + String(readSeq) + ",";
-  json += "\"status\":\"" + lastReadStatus + "\",";
-  json += "\"data\":\"" + lastReadData + "\"}";
-  webServer.send(200, "application/json", json);
-}
-
-void handleModePost() {
-  eraseMode = false;
-  readMode = true;
-  webServer.send(200, "text/plain", "read");
 }
 
 void handleIndex() {
@@ -1311,8 +831,6 @@ void handleSpoolmanAdd() {
       if (newSpoolId > 0) {
         dispSpoolId = newSpoolId; dispSpoolRemG = weight; if (lastTagSerial.length() == 6) saveFactorySerialMap(lastTagSerial, newSpoolId);
         dispMsg = "Spool #" + String(newSpoolId) + " (" + String(weight) + "g)";
-        dispMsgColor = tft.color565(46, 125, 50);
-        updateDisplay();
         webServer.send(200, "text/plain", "Spool #" + String(newSpoolId) + " created: " + fullFName);
       } else {
         webServer.send(200, "text/plain", "Spool created: " + fullFName);
@@ -1440,9 +958,7 @@ void handleSpoolData() {
     dispSize = webServer.arg("materialWeight");
     dispColor = materialColor;
     dispMsg = (linkedSpoolId > 0) ? ("Spool #" + String(linkedSpoolId) + " ready") : "Spool settings saved";
-    dispMsgColor = tft.color565(46, 125, 50);
     lookupSpoolmanDirectCpp(webServer.arg("materialType"), false);
-    updateDisplay();
 
     webServer.send(200, "text/plain", "OK");
   } else {
@@ -1489,7 +1005,6 @@ void loadConfig() {
       if (instr(iniData, "SPOOLMAN_PORT=")) { SPOOLMAN_PORT = split(iniData, "SPOOLMAN_PORT=", "\r\n"); SPOOLMAN_PORT.trim(); }
       if (instr(iniData, "MODE=")) {
         iniData.toLowerCase();
-        readMode = (iniData.indexOf("mode=read") != -1);
       }
     }
   } else {
