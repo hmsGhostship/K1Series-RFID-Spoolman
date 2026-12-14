@@ -155,8 +155,7 @@ void saveConfig() {
 }
 
 bool isWriteActive() {
-  if ((lastHwState == LOW || touchBtnPressed) && !btnWriteConsumed) return true;
-  return !readMode;
+  return false;
 }
 
 void updateHwSwitch() {
@@ -1030,67 +1029,8 @@ void loop() {
   // =========================================================================
   // 3. READ MODE WITH BLOCK RETRY
   // =========================================================================
-    if (eraseMode) {
-    uint8_t zeroBlk[16] = {0};
-    bool eraseOk = true;
-    for (uint8_t b = 4; b < 7; b++) {
-      bool blkOk = false;
-      for (int w = 0; w < 3; w++) {
-        if (nfc.mifareclassic_WriteDataBlock(b, zeroBlk)) {
-          blkOk = true;
-          break;
-        }
-        delay(12);
-      }
-      if (!blkOk) eraseOk = false;
-    }
+  if (true) {
 
-    // Reset the sector trailer (block 7) to the standard key (FF FF FF FF FF FF)
-    if (eraseOk && encrypted) {
-      uint8_t trailer[16];
-      if (nfc.mifareclassic_ReadDataBlock(7, trailer)) {
-        for (int i = 0; i < 6; i++) {
-          trailer[i] = 0xFF;
-          trailer[10 + i] = 0xFF;
-        }
-        bool trOk = false;
-        for (int w = 0; w < 3; w++) {
-          if (nfc.mifareclassic_WriteDataBlock(7, trailer)) {
-            trOk = true;
-            break;
-          }
-          delay(12);
-        }
-        if (!trOk) eraseOk = false;
-      } else {
-        eraseOk = false;
-      }
-    }
-
-    eraseMode = false;
-    readMode = true;
-    if (eraseOk) {
-      Serial.println("Tag erased & reset to factory key!");
-      dispBrand = "Empty Tag";
-      dispType  = "Factory Reset";
-      dispColor = "FFFFFF";
-      dispSize  = "-";
-      dispMsg   = "Tag Erased -> READ";
-      dispMsgColor = tft.color565(46, 125, 50);
-      statusClearMs = millis() + 4000;
-      flashStatusBanner(ST77XX_WHITE);
-      updateDisplay();
-      beepMode(false);
-    } else {
-      Serial.println("Tag erase FAILED!");
-      dispMsg   = "Erase FAILED!";
-      dispMsgColor = ST77XX_RED;
-      statusClearMs = millis() + 4000;
-      flashStatusBanner(ST77XX_WHITE);
-      updateDisplay();
-      playTone(SPK_PIN, 400, 350);
-    }
-  } else if (!isWriteActive()) {
     String tagStr = "";
     bool readOk = true;
     for (uint8_t blockID = 4; blockID < 7; blockID++) {
@@ -1153,125 +1093,6 @@ void loop() {
       playTone(SPK_PIN, 400, 300);
     }
 
-  // =========================================================================
-  // 4. WRITE MODE & VERIFICATION WITH BLOCK RETRIES
-  // =========================================================================
-  } else {
-    byte blockData[17];
-    byte encData[16];
-    int blockID = 4;
-    bool writeOk = true;
-    for (unsigned int i = 0; i < spoolData.length(); i += 16) {
-      spoolData.substring(i, i + 16).getBytes(blockData, 17);
-      if (blockID >= 4 && blockID < 7) {
-        aes.encrypt(1, blockData, encData);
-        bool blkWr = false;
-        for (int w = 0; w < 3; w++) { // Up to 3 write attempts per block
-          if (nfc.mifareclassic_WriteDataBlock(blockID, encData)) {
-            blkWr = true;
-            break;
-          }
-          delay(12);
-        }
-        if (!blkWr) writeOk = false;
-      }
-      blockID++;
-    }
-    if (writeOk && !encrypted) {
-      uint8_t buffer[16];
-      if (nfc.mifareclassic_ReadDataBlock(7, buffer)) {
-        for (int i = 0; i < 6; i++) {
-          buffer[i] = ekey[i];
-          buffer[10 + i] = ekey[i];
-        }
-        bool trWr = false;
-        for (int w = 0; w < 3; w++) {
-          if (nfc.mifareclassic_WriteDataBlock(7, buffer)) {
-            trWr = true;
-            break;
-          }
-          delay(12);
-        }
-        if (!trWr) writeOk = false;
-      } else {
-        writeOk = false;
-      }
-    }
-
-    // Direct readback & verification
-    bool verifyOk = false;
-    if (writeOk) {
-      nfc.SAMConfig();
-      delay(50);
-      bool reAuthOk = false;
-      for (int a = 0; a < 2 && !reAuthOk; a++) {
-        if (nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &uidLength, 250) &&
-            nfc.mifareclassic_AuthenticateBlock(uid, uidLength, 4, 0, ekey)) {
-          reAuthOk = true;
-        } else {
-          delay(30);
-        }
-      }
-      if (reAuthOk) {
-
-        String verifyStr = "";
-        bool readBackOk = true;
-        for (uint8_t b = 4; b < 6; b++) {
-          uint8_t rBuf[16];
-          bool blkOk = false;
-          for (int r = 0; r < 3; r++) {
-            delay(10);
-            if (nfc.mifareclassic_ReadDataBlock(b, rBuf)) {
-              blkOk = true;
-              break;
-            }
-          }
-          if (!blkOk) {
-            readBackOk = false;
-            Serial.println("Verify read block failed: " + String(b));
-            break;
-          }
-          byte decData[16];
-          aes.decrypt(1, rBuf, decData);
-          for (int i = 0; i < 16; i++) {
-            if (decData[i] >= 32 && decData[i] <= 126) verifyStr += (char)decData[i];
-          }
-        }
-
-        String expected = spoolData.substring(0, min((unsigned int)28, spoolData.length()));
-        if (readBackOk && verifyStr.startsWith(expected)) {
-          verifyOk = true;
-        } else {
-          Serial.println("Verify mismatch! Expected: " + expected + " | Got: " + verifyStr);
-        }
-      } else {
-        Serial.println("Verify re-auth failed!");
-      }
-    } else {
-      Serial.println("Initial write failed!");
-    }
-
-    if (verifyOk) {
-      Serial.println("Tag written & verified OK!");
-      readMode = true;
-      if (lastHwState == LOW || touchBtnPressed) {
-        btnWriteConsumed = true;
-      }
-      dispMsg = "Written -> READ";
-      dispMsgColor = tft.color565(46, 125, 50);
-      statusClearMs = millis() + 4000;
-      flashStatusBanner(ST77XX_WHITE);
-      updateDisplay();
-      beepMode(false);
-    } else {
-      Serial.println("Tag write/verify FAILED!");
-      dispMsg = "Write FAILED!";
-      dispMsgColor = ST77XX_RED;
-      statusClearMs = millis() + 4000;
-      flashStatusBanner(ST77XX_WHITE);
-      updateDisplay();
-      playTone(SPK_PIN, 400, 350);
-    }
   }
 
   lastTagTime = millis();
@@ -1321,27 +1142,9 @@ void handleModeGet() {
 }
 
 void handleModePost() {
-  if (webServer.hasArg("mode")) {
-    String m = webServer.arg("mode");
-    if (m == "erase") {
-      eraseMode = true;
-      readMode = true;
-      updateDisplay();
-      beepMode(false);
-      Serial.println("Einmal-Modus aktiviert: TAG LOESCHEN (ERASE)");
-      webServer.send(200, "text/plain", "erase");
-      return;
-    }
-    eraseMode = false;
-    readMode = (m == "read");
-    saveConfig();
-    updateDisplay();
-    beepMode(!isWriteActive());
-    Serial.printf("Setup-Modus gespeichert: %s\n", readMode ? "LESEN" : "SCHREIBEN");
-    webServer.send(200, "text/plain", readMode ? "read" : "write");
-  } else {
-    webServer.send(400, "text/plain", "Missing mode");
-  }
+  eraseMode = false;
+  readMode = true;
+  webServer.send(200, "text/plain", "read");
 }
 
 void handleIndex() {
