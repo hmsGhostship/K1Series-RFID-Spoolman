@@ -194,13 +194,76 @@ void printCentered(const String &txt, int y, const GFXfont *font, uint16_t color
   tft.print(txt);
 }
 
-void updateLed(bool writeAct) {
-  int dim = 235; // 255 = off, 235 = pleasantly subtle, 0 = full brightness
-  analogWrite(LED_R, writeAct ? dim : 255);  // Red on WRITE
-  analogWrite(LED_G, writeAct ? 255 : dim);  // Green on READ
-  analogWrite(LED_B, 255);                   // Blue always off
+void setRgbDirect(bool rOn, bool gOn, bool bOn) {
+  pinMode(LED_R, OUTPUT);
+  pinMode(LED_G, OUTPUT);
+  pinMode(LED_B, OUTPUT);
+  digitalWrite(LED_R, rOn ? LOW : HIGH);
+  digitalWrite(LED_G, gOn ? LOW : HIGH);
+  digitalWrite(LED_B, bOn ? LOW : HIGH);
 }
 
+void updateLed(bool writeAct) {
+  (void)writeAct;
+  static float avgVolt = 0.0f;
+  static float minVolt = 5.0f;
+  static float peakVolt = 0.0f;
+  static unsigned long lastSampleMs = 0;
+  static bool isCharging = false;
+  static bool initialized = false;
+
+  if (!hasFuelGauge) {
+    setRgbDirect(false, false, false);
+    return;
+  }
+
+  float rawV = lc.cellVoltage();
+  int pct    = getBatteryPercent();
+
+  if (!initialized || avgVolt <= 0.0f) {
+    initialized = true;
+    avgVolt = rawV;
+    minVolt = rawV;
+    peakVolt = rawV;
+    lastSampleMs = millis();
+    float rate0 = lc.chargeRate();
+    if (!isnan(rate0) && (rate0 >= 1.0f || avgVolt >= 4.13f)) {
+      isCharging = true;
+    }
+  } else if (millis() - lastSampleMs >= 2000) {
+    lastSampleMs = millis();
+    float rate = lc.chargeRate();
+    if (isnan(rate)) rate = 0.0f;
+    avgVolt = (avgVolt * 0.6f) + (rawV * 0.4f);
+    if (!isCharging) {
+      if (avgVolt < minVolt) minVolt = avgVolt;
+      if (rate >= 1.0f || avgVolt >= 4.13f || (!displayIsAsleep && (avgVolt - minVolt) >= 0.05f)) {
+        isCharging = true;
+        peakVolt = avgVolt;
+      }
+    } else {
+      if (avgVolt > peakVolt) peakVolt = avgVolt;
+      if (avgVolt < 4.11f && (rate <= -1.5f || (peakVolt - avgVolt) >= 0.035f)) {
+        isCharging = false;
+        minVolt = avgVolt;
+      }
+    }
+  }
+
+  isChargingState = isCharging;
+  if (!isCharging) {
+    setRgbDirect(false, false, false);
+    return;
+  }
+
+  if (avgVolt >= 4.17f || pct >= 99) {
+    setRgbDirect(false, true, false);   // Voll geladen -> Grün (GPIO 16 LOW)
+  } else if (pct > 40) {
+    setRgbDirect(true, true, false);    // Lädt (> 40%) -> Gelb (GPIO 4 + 16 LOW)
+  } else {
+    setRgbDirect(true, false, false);   // Lädt (<= 40%) -> Rot (GPIO 4 LOW)
+  }
+}
 String extractJsonField(const String &chunk, const String &key) {
   int kPos = chunk.indexOf("\"" + key + "\"");
   if (kPos == -1) return "";
@@ -394,20 +457,20 @@ void lookupMaterialInDb(const String &matId) {
 }
 
 int getBatteryPercent() {
-  if (BAT_PIN < 0) return -1;
-  uint32_t mv = 0;
-  for (int i = 0; i < 8; i++) {
-    mv += analogReadMilliVolts(BAT_PIN);
-    delay(2);
+  if (!hasFuelGauge) return -1;
+  float v = lc.cellVoltage();
+  float pct = lc.cellPercent();
+  if (isnan(v) || v < 2.5f || isnan(pct) || pct < 0.0f) return lastStablePct;
+  // Wenn USB lädt und Zelle bei Vollladung (>= 4.15V) steht -> 100% passend zur grünen LED
+  if (isChargingState && v >= 4.15f) {
+    lastStablePct = 100;
+    return 100;
   }
-  float batVolt = (mv / 8.0f) * 2.0f / 1000.0f; // Factor of 2 due to the 1:1 voltage divider
-  if (batVolt < 2.5f) return -1; // No battery connected / pin floating
-  int pct = (int)((batVolt - 3.30f) / (4.20f - 3.30f) * 100.0f);
-  if (pct > 100) pct = 100;
-  if (pct < 0) pct = 0;
-  return pct;
+  // Im Akkubetrieb kompensiert +3% den Spannungsabfall unter Display/WLAN-Last (95% -> 98%)
+  int adj = (int)round(pct + (isChargingState ? 0.0f : 3.0f));
+  lastStablePct = constrain(adj, 0, 100);
+  return lastStablePct;
 }
-
 void drawBatteryIcon(int x, int y, int pct) {
   if (pct < 0) return;
   uint16_t col = (pct > 30) ? ST77XX_WHITE : ((pct > 15) ? tft.color565(255, 200, 0) : tft.color565(255, 80, 80));
