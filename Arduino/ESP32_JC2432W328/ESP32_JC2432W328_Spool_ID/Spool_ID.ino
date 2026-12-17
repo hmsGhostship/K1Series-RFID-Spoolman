@@ -9,7 +9,7 @@
 #include <LittleFS.h>
 #include "src/includes.h"
 #include <Adafruit_ST7789.h>
-#include "Adafruit_LC709203F.h"
+#include <Adafruit_MAX1704X.h>
 #include <Fonts/FreeSans9pt7b.h>
 #include <Fonts/FreeSansBold9pt7b.h>
 #include <Fonts/FreeSansBold12pt7b.h>
@@ -85,7 +85,7 @@ bool readCST820(uint16_t &x, uint16_t &y) {
   y = ((yHigh & 0x0F) << 8) | yLow;
   return true;
 }
-Adafruit_LC709203F lc;   // <-- Diese Zeile fehlt noch!
+Adafruit_MAX17048 lc;
 bool hasFuelGauge = false;
 bool hasPn532 = false;
 
@@ -274,29 +274,21 @@ void updateLed(bool writeAct) {
     lastSampleMs = millis();
   }
 
-  // Während Touch-Sleep keine Spannungserholung als "Laden" fehlinterpretieren
-  if (displayIsAsleep) {
+  // MAX17048 ModelGauge chargeRate() (%/h) + Zellspannung für schnelle, sichere Lade-Erkennung
+  if (millis() - lastSampleMs >= 2000) {
     lastSampleMs = millis();
-    avgVolt = rawV;
-    if (!isCharging) minVolt = rawV;
-    return;
-  }
-
-  // Alle 5 Sekunden gleitenden Mittelwert bilden (filtert WLAN-Stromspitzen komplett heraus!)
-  if (millis() - lastSampleMs >= 5000) {
-    lastSampleMs = millis();
-    avgVolt = (avgVolt * 0.75f) + (rawV * 0.25f);
+    float rate = lc.chargeRate();
+    if (isnan(rate)) rate = 0.0f;
+    avgVolt = (avgVolt * 0.6f) + (rawV * 0.4f);
     if (!isCharging) {
       if (avgVolt < minVolt) minVolt = avgVolt;
-      // Echtes USB-Laden hebt die Lastspannung um >= +0.065 V an (oder >= 4.18 V)
-      if (avgVolt >= 4.155f || (avgVolt - minVolt) >= 0.055f) {
+      if (rate >= 1.2f || avgVolt >= 4.16f || (!displayIsAsleep && (avgVolt - minVolt) >= 0.055f)) {
         isCharging = true;
         peakVolt = avgVolt;
       }
     } else {
       if (avgVolt > peakVolt) peakVolt = avgVolt;
-      // USB abgezogen: Spannung fällt sofort um >= 0.035 V unter Peak (und liegt unter 4.16 V)
-      if ((peakVolt - avgVolt) >= 0.035f && avgVolt < 4.16f) {
+      if (rate <= -1.2f || ((peakVolt - avgVolt) >= 0.035f && avgVolt < 4.15f)) {
         isCharging = false;
         minVolt = avgVolt;
       }
@@ -606,91 +598,37 @@ void lookupMaterialInDb(const String &matId) {
   }
 }
 
+int lastStablePct = -1;
+
 void applyBatteryCapacity() {
-  if (!hasFuelGauge) return;
-  if (BAT_CAPACITY_MAH <= 150)       lc.setPackSize(LC709203F_APA_100MAH);
-  else if (BAT_CAPACITY_MAH <= 350)  lc.setPackSize(LC709203F_APA_200MAH);
-  else if (BAT_CAPACITY_MAH <= 750)  lc.setPackSize(LC709203F_APA_500MAH);
-  else if (BAT_CAPACITY_MAH <= 1500) lc.setPackSize(LC709203F_APA_1000MAH);
-  else if (BAT_CAPACITY_MAH <= 2500) lc.setPackSize(LC709203F_APA_2000MAH);
-  else                               lc.setPackSize(LC709203F_APA_3000MAH);
 }
 
 int stepBatteryCapacity(int delta) {
   BAT_CAPACITY_MAH = constrain(BAT_CAPACITY_MAH + (delta * 50), 100, 5000);
-  applyBatteryCapacity();
   saveConfig();
   return BAT_CAPACITY_MAH;
 }
 
-float smoothedBatV       = -1.0f;
-int lastStablePct        = -1;
-bool prevChargeMode      = false;
-bool chargeModeInit      = false;
-unsigned long settleUntilMs = 0;
-
-int voltageToLipoPercent(float v) {
-  if (v >= 4.16f) return 100;
-  if (v <= 3.35f) return 0;
-  const float ptsV[] = {3.35f, 3.50f, 3.62f, 3.70f, 3.76f, 3.82f, 3.90f, 3.98f, 4.08f, 4.16f};
-  const int   ptsP[] = {0,     5,     15,    25,    40,    55,    70,    82,    93,    100};
-  for (int i = 0; i < 9; i++) {
-    if (v >= ptsV[i] && v <= ptsV[i + 1]) {
-      float t = (v - ptsV[i]) / (ptsV[i + 1] - ptsV[i]);
-      return (int)round(ptsP[i] + t * (ptsP[i + 1] - ptsP[i]));
-    }
-  }
-  return 50;
-}
-
 bool calibrateBattery() {
   if (!hasFuelGauge) return false;
-  applyBatteryCapacity();
-  float v = lc.cellVoltage();
-  if (!isnan(v) && v > 2.5f && v < 4.5f) {
-    smoothedBatV = v;
-    lastStablePct = -1;
-    settleUntilMs = 0;
-  }
+  lc.quickStart();
+  delay(150);
+  lastStablePct = -1;
   return true;
 }
 
 int getBatteryPercent() {
   if (!hasFuelGauge) return -1;
   float v = lc.cellVoltage();
-  if (isnan(v) || v < 2.5f || v > 4.5f) return lastStablePct;
-
-  // Bei USB-An/Abstecken 10 Sekunden Einschwingzeit abwarten, damit der Offset-Wechsel nicht springt
-  if (!chargeModeInit) {
-    prevChargeMode = isChargingState;
-    chargeModeInit = true;
-  } else if (isChargingState != prevChargeMode) {
-    prevChargeMode = isChargingState;
-    settleUntilMs = millis() + 10000UL;
-  }
-
-  if (smoothedBatV < 0.0f) {
-    smoothedBatV = v;
-  } else {
-    float alpha = (millis() < settleUntilMs) ? 0.20f : 0.04f;
-    smoothedBatV = ((1.0f - alpha) * smoothedBatV) + (alpha * v);
-  }
-
-  if (lastStablePct >= 0 && millis() < settleUntilMs) {
-    return lastStablePct;
-  }
-
-  float compensatedV = smoothedBatV + (isChargingState ? -0.05f : 0.085f);
-  int rawPct = constrain(voltageToLipoPercent(compensatedV), 0, 100);
-
+  float pct = lc.cellPercent();
+  if (isnan(v) || v < 2.5f || isnan(pct) || pct < 0.0f) return lastStablePct;
+  int rawPct = constrain((int)round(pct), 0, 100);
   if (lastStablePct < 0) {
     lastStablePct = rawPct;
   } else if (isChargingState) {
-    // Beim Laden nur um max. 1% steigen, wenn rawPct mind. 2% darüber liegt (keine Pendelsprünge)
-    if (rawPct >= lastStablePct + 2) lastStablePct += 1;
+    if (rawPct > lastStablePct) lastStablePct = rawPct;
   } else {
-    // Im Akkubetrieb nur um max. 1% fallen, wenn rawPct mind. 2% darunter liegt
-    if (rawPct <= lastStablePct - 2) lastStablePct -= 1;
+    if (rawPct < lastStablePct) lastStablePct = rawPct;
   }
   return lastStablePct;
 }
@@ -1200,12 +1138,12 @@ void setup() {
 
   if (USE_FUEL_GAUGE) {
     if (!lc.begin(&Wire)) {
-      Serial.println("LC709203F not found!");
+      Serial.println("MAX17048 not found!");
     } else {
       hasFuelGauge = true;
-      applyBatteryCapacity();
-      lc.setAlarmVoltage(3.4);
-      Serial.printf("LC709203F found! Battery: %.2fV (%.0f%%)\n", lc.cellVoltage(), lc.cellPercent());
+      lc.setAlertVoltages(3.4, 4.25);
+      delay(350);
+      Serial.printf("MAX17048 found! Battery: %.2fV (%.1f%%) Rate: %.1f%%/h\n", lc.cellVoltage(), lc.cellPercent(), lc.chargeRate());
     }
   }
 
