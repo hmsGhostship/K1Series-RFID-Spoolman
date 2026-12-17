@@ -174,6 +174,7 @@ bool isWriteActive() {
 
 void enterDeepSleep();
 
+void updateDisplay(bool forceFull = false);
 void updateHwSwitch() {
   int curState = digitalRead(MODE_PIN);
   if (curState != lastHwState) {
@@ -247,7 +248,7 @@ void printCentered(const String &txt, int y, const GFXfont *font, uint16_t color
   tft.setCursor((320 - w) / 2, y);
   tft.print(txt);
 }
-
+bool displayIsAsleep = false;
 void updateLed(bool writeAct) {
   (void)writeAct;
   static float avgVolt = 0.0f;
@@ -273,21 +274,29 @@ void updateLed(bool writeAct) {
     lastSampleMs = millis();
   }
 
+  // Während Touch-Sleep keine Spannungserholung als "Laden" fehlinterpretieren
+  if (displayIsAsleep) {
+    lastSampleMs = millis();
+    avgVolt = rawV;
+    if (!isCharging) minVolt = rawV;
+    return;
+  }
+
   // Alle 5 Sekunden gleitenden Mittelwert bilden (filtert WLAN-Stromspitzen komplett heraus!)
   if (millis() - lastSampleMs >= 5000) {
     lastSampleMs = millis();
     avgVolt = (avgVolt * 0.75f) + (rawV * 0.25f);
     if (!isCharging) {
       if (avgVolt < minVolt) minVolt = avgVolt;
-      // Laden startet sicher, wenn Spannung >= 4.13 V ODER um +0.035 V über Minimum gestiegen ist
-      if (avgVolt >= 4.13f || (avgVolt - minVolt) >= 0.035f) {
+      // Echtes USB-Laden hebt die Lastspannung um >= +0.065 V an (oder >= 4.18 V)
+      if (avgVolt >= 4.155f || (avgVolt - minVolt) >= 0.055f) {
         isCharging = true;
         peakVolt = avgVolt;
       }
     } else {
       if (avgVolt > peakVolt) peakVolt = avgVolt;
-      // Laden stoppt erst, wenn USB abgezogen wurde (Spannung fällt >= 0.045 V unter Peak und < 4.10 V)
-      if ((peakVolt - avgVolt) >= 0.045f && avgVolt < 4.10f) {
+      // USB abgezogen: Spannung fällt sofort um >= 0.035 V unter Peak (und liegt unter 4.16 V)
+      if ((peakVolt - avgVolt) >= 0.035f && avgVolt < 4.16f) {
         isCharging = false;
         minVolt = avgVolt;
       }
@@ -614,20 +623,76 @@ int stepBatteryCapacity(int delta) {
   return BAT_CAPACITY_MAH;
 }
 
+float smoothedBatV       = -1.0f;
+int lastStablePct        = -1;
+bool prevChargeMode      = false;
+bool chargeModeInit      = false;
+unsigned long settleUntilMs = 0;
+
+int voltageToLipoPercent(float v) {
+  if (v >= 4.16f) return 100;
+  if (v <= 3.35f) return 0;
+  const float ptsV[] = {3.35f, 3.50f, 3.62f, 3.70f, 3.76f, 3.82f, 3.90f, 3.98f, 4.08f, 4.16f};
+  const int   ptsP[] = {0,     5,     15,    25,    40,    55,    70,    82,    93,    100};
+  for (int i = 0; i < 9; i++) {
+    if (v >= ptsV[i] && v <= ptsV[i + 1]) {
+      float t = (v - ptsV[i]) / (ptsV[i + 1] - ptsV[i]);
+      return (int)round(ptsP[i] + t * (ptsP[i + 1] - ptsP[i]));
+    }
+  }
+  return 50;
+}
+
 bool calibrateBattery() {
   if (!hasFuelGauge) return false;
   applyBatteryCapacity();
-  delay(50);
-  lc.initRSOC(); // LC709203F Hardware-Rekalibrierung der aktuellen Zellspannung auslösen
-  delay(150);
+  float v = lc.cellVoltage();
+  if (!isnan(v) && v > 2.5f && v < 4.5f) {
+    smoothedBatV = v;
+    lastStablePct = -1;
+    settleUntilMs = 0;
+  }
   return true;
 }
 
 int getBatteryPercent() {
   if (!hasFuelGauge) return -1;
-  float pct = lc.cellPercent();
-  if (isnan(pct) || pct < 0.0f) return -1;
-  return constrain((int)round(pct), 0, 100);
+  float v = lc.cellVoltage();
+  if (isnan(v) || v < 2.5f || v > 4.5f) return lastStablePct;
+
+  // Bei USB-An/Abstecken 10 Sekunden Einschwingzeit abwarten, damit der Offset-Wechsel nicht springt
+  if (!chargeModeInit) {
+    prevChargeMode = isChargingState;
+    chargeModeInit = true;
+  } else if (isChargingState != prevChargeMode) {
+    prevChargeMode = isChargingState;
+    settleUntilMs = millis() + 10000UL;
+  }
+
+  if (smoothedBatV < 0.0f) {
+    smoothedBatV = v;
+  } else {
+    float alpha = (millis() < settleUntilMs) ? 0.20f : 0.04f;
+    smoothedBatV = ((1.0f - alpha) * smoothedBatV) + (alpha * v);
+  }
+
+  if (lastStablePct >= 0 && millis() < settleUntilMs) {
+    return lastStablePct;
+  }
+
+  float compensatedV = smoothedBatV + (isChargingState ? -0.05f : 0.085f);
+  int rawPct = constrain(voltageToLipoPercent(compensatedV), 0, 100);
+
+  if (lastStablePct < 0) {
+    lastStablePct = rawPct;
+  } else if (isChargingState) {
+    // Beim Laden nur um max. 1% steigen, wenn rawPct mind. 2% darüber liegt (keine Pendelsprünge)
+    if (rawPct >= lastStablePct + 2) lastStablePct += 1;
+  } else {
+    // Im Akkubetrieb nur um max. 1% fallen, wenn rawPct mind. 2% darunter liegt
+    if (rawPct <= lastStablePct - 2) lastStablePct -= 1;
+  }
+  return lastStablePct;
 }
 
 void drawBatteryIcon(int x, int y, int pct) {
@@ -670,7 +735,10 @@ void flashStatusBanner(uint16_t flashCol) {
   delay(120);
 }
 
-void updateDisplay() {
+String lastFullFrameSig = "";
+String lastBatFrameSig  = "";
+
+void updateDisplay(bool forceFull) {
   uint16_t bgCol      = tft.color565(24, 28, 36);
   uint16_t cardCol    = tft.color565(38, 44, 56);
   uint16_t borderCol  = tft.color565(65, 75, 92);
@@ -682,6 +750,36 @@ void updateDisplay() {
 
   wakeDisplay();
   updateLed(writeAct);
+
+  String fullSig = String(showInfoScreen) + "|" + String(DISPLAY_ROTATION) + "|" + String(eraseMode) + "|" +
+                   String(writeAct) + "|" + String(lastHwState) + "|" + String(touchBtnPressed) + "|" +
+                   dispBrand + "|" + dispType + "|" + dispSize + "|" + dispColor + "|" + String(dispSpoolId) + "|" +
+                   dispMsg + "|" + String(dispMsgColor) + "|" + String(SLEEP_MINUTES) + "|" +
+                   String(BAT_CAPACITY_MAH) + "|" + calFeedbackTxt + "|" + String(WiFi.status());
+  String batSig  = String(batPct) + "|" + String(isChargingState);
+
+  if (!forceFull && fullSig == lastFullFrameSig) {
+    if (batSig == lastBatFrameSig) {
+      return; // Absolut keine Änderung -> kein Neuzeichnen, 0% Flackern!
+    }
+    if (!showInfoScreen && batPct >= 0) {
+      // Selektives Teil-Update NUR für das Batterie-Icon im Header ohne fillScreen!
+      uint16_t eraseBadge = tft.color565(230, 110, 0);
+      uint16_t headerCol  = eraseMode ? eraseBadge : (writeAct ? writeBadge : readBadge);
+      if (DISPLAY_ROTATION == 1 || DISPLAY_ROTATION == 3) {
+        tft.fillRect(224, 9, 80, 22, headerCol);
+        drawBatteryIcon(274, 13, batPct);
+      } else {
+        tft.fillRect(156, 9, 70, 22, headerCol);
+        drawBatteryIcon(200, 13, batPct);
+      }
+      lastBatFrameSig = batSig;
+      return;
+    }
+  }
+
+  lastFullFrameSig = fullSig;
+  lastBatFrameSig  = batSig;
   tft.fillScreen(bgCol);
 
   if (showInfoScreen) {
