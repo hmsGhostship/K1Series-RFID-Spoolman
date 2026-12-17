@@ -249,78 +249,74 @@ void printCentered(const String &txt, int y, const GFXfont *font, uint16_t color
   tft.print(txt);
 }
 bool displayIsAsleep = false;
+void setRgbDirect(bool rOn, bool gOn, bool bOn) {
+  int dimVal = 215; // 0 = 100% hell, 255 = aus (215 = ca. 15% dezent)
+  analogWrite(LED_R, rOn ? dimVal : 255);
+  analogWrite(LED_G, gOn ? dimVal : 255);
+  analogWrite(LED_B, bOn ? dimVal : 255);
+}
+
 void updateLed(bool writeAct) {
   (void)writeAct;
   static float avgVolt = 0.0f;
   static float minVolt = 5.0f;
-  static float peakVolt = 0.0f;
   static unsigned long lastSampleMs = 0;
+  static unsigned long chargingHoldUntilMs = 0;
   static bool isCharging = false;
+  static bool initialized = false;
 
   if (!hasFuelGauge) {
-    analogWrite(LED_R, 255);
-    analogWrite(LED_G, 255);
-    analogWrite(LED_B, 255);
+    setRgbDirect(false, false, false);
     return;
   }
 
   float rawV = lc.cellVoltage();
   int pct    = getBatteryPercent();
 
-  if (avgVolt <= 0.0f) {
+  if (!initialized || avgVolt <= 0.0f) {
+    initialized = true;
     avgVolt = rawV;
     minVolt = rawV;
-    peakVolt = rawV;
     lastSampleMs = millis();
-  }
-
-  // MAX17048 ModelGauge chargeRate() (%/h) + Zellspannung für schnelle, sichere Lade-Erkennung
-  if (millis() - lastSampleMs >= 2000) {
+    float rate0 = lc.chargeRate();
+    if ((!isnan(rate0) && rate0 >= 0.8f) || avgVolt >= 4.13f) {
+      isCharging = true;
+      chargingHoldUntilMs = millis() + 60000UL;
+    }
+  } else if (millis() - lastSampleMs >= 2000) {
     lastSampleMs = millis();
     float rate = lc.chargeRate();
     if (isnan(rate)) rate = 0.0f;
     avgVolt = (avgVolt * 0.6f) + (rawV * 0.4f);
-    if (!isCharging) {
-      if (avgVolt < minVolt) minVolt = avgVolt;
-      if (rate >= 1.2f || avgVolt >= 4.16f || (!displayIsAsleep && (avgVolt - minVolt) >= 0.055f)) {
-        isCharging = true;
-        peakVolt = avgVolt;
-      }
-    } else {
-      if (avgVolt > peakVolt) peakVolt = avgVolt;
-      if (rate <= -1.2f || ((peakVolt - avgVolt) >= 0.035f && avgVolt < 4.15f)) {
+
+    bool activeChargeSignal = (rate >= 0.8f || avgVolt >= 4.13f || (!displayIsAsleep && (avgVolt - minVolt) >= 0.05f));
+    if (activeChargeSignal) {
+      isCharging = true;
+      chargingHoldUntilMs = millis() + 60000UL;
+    } else if (isCharging) {
+      if (avgVolt < 4.08f || millis() > chargingHoldUntilMs) {
         isCharging = false;
         minVolt = avgVolt;
       }
+    } else {
+      if (avgVolt < minVolt) minVolt = avgVolt;
     }
   }
+
   isChargingState = isCharging;
   if (!isCharging) {
-    analogWrite(LED_R, 255);
-    analogWrite(LED_G, 255);
-    analogWrite(LED_B, 255);
+    setRgbDirect(false, false, false);
     return;
   }
 
-  int dim = 225;
-  if (avgVolt >= 4.17f || pct >= 99) {
-    // Voll geladen -> Grün
-    analogWrite(LED_R, 255);
-    analogWrite(LED_G, dim);
-    analogWrite(LED_B, 255);
+  if (avgVolt >= 4.15f || pct >= 98) {
+    setRgbDirect(false, true, false);   // Voll geladen -> durchgehend Grün
   } else if (pct > 40) {
-    // Lädt (> 40 %) -> Gelb/Orange
-    analogWrite(LED_R, dim);
-    analogWrite(LED_G, 238);
-    analogWrite(LED_B, 255);
+    setRgbDirect(true, true, false);    // Lädt (> 40%) -> Gelb
   } else {
-    // Lädt (<= 40 %) -> Rot
-    analogWrite(LED_R, dim);
-    analogWrite(LED_G, 255);
-    analogWrite(LED_B, 255);
+    setRgbDirect(true, false, false);   // Lädt (<= 40%) -> Rot
   }
 }
-
 String extractJsonField(const String &chunk, const String &key) {
   int kPos = chunk.indexOf("\"" + key + "\"");
   if (kPos == -1) return "";
