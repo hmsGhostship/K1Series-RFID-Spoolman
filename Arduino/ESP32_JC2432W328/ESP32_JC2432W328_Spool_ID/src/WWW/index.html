@@ -220,8 +220,10 @@
       const serialNumStr = raw.substring(28, 34);
       const resHex = raw.substring(34, 40).toUpperCase();
       const rawSid = (/^\d{6}$/.test(serialNumStr)) ? parseInt(serialNumStr, 10) : 0;
-      const customSid = (resHex === "534D00" && rawSid > 0 && rawSid < 100000) ? rawSid : ((rawSid > 1 && rawSid < 100000) ? rawSid : 0);
+      const customSid = (resHex === "534D00" && rawSid > 0 && rawSid < 100000) ? rawSid : 0;
+      window._tagLockedSpool = false;
       if (customSid > 0) {
+        window._tagLockedSpool = true;
         setActiveSpoolmanSpool(customSid, "from tag");
         lookupSpoolBySerialId(customSid);
       } else {
@@ -229,7 +231,13 @@
         const mKey = matId + "_" + raw.substring(18, 24).toUpperCase() + "_" + serialNumStr;
         fetch("/factory_map").then(r => r.ok ? r.text() : "").then(txt => {
           const lines = txt.split(/\r?\n/); const line = lines.find(l => l.startsWith(mKey + "=")); const actLine = lines.find(l => l.startsWith("ACTIVE=")); const mSid = line ? parseInt(line.split("=")[1], 10) : (actLine ? parseInt(actLine.split("=")[1], 10) : 0);
-          if (mSid > 0) { setActiveSpoolmanSpool(mSid, "factory tag"); lookupSpoolBySerialId(mSid); }
+          if (mSid > 0) { window._tagLockedSpool = true; setActiveSpoolmanSpool(mSid, "factory tag"); lookupSpoolBySerialId(mSid); return; }
+          if (serialNumStr && serialNumStr !== "000000") {
+            _getSpoolmanArr().then(arr => {
+              const lotHit = arr.find(sp => sp && sp.archived !== true && String(sp.lot_nr || "").trim().toUpperCase() === serialNumStr.toUpperCase());
+              if (lotHit && lotHit.id) { window._tagLockedSpool = true; setActiveSpoolmanSpool(lotHit.id, "lot_nr match"); lookupSpoolBySerialId(lotHit.id); }
+            }).catch(() => {});
+          }
         }).catch(() => {});
       }
       document.getElementById("materialColor").value = /^#[0-9A-Fa-f]{6}$/.test(colorHex) ? colorHex : "#0000FF";
@@ -287,7 +295,7 @@
             if (batEl) {
               if (typeof st.bat === "number" && st.bat >= 0) {
                 batEl.style.display = "inline-block";
-                batEl.innerText = "🔋 " + st.bat + "%";
+                batEl.innerText = "&#128267; " + st.bat + "%";
                 batEl.style.color = st.bat <= 15 ? "#C62828" : (st.bat <= 30 ? "#EF6C00" : "#1B5E20");
               } else {
                 batEl.style.display = "none";
@@ -364,7 +372,7 @@
       }).catch(() => {});
     }
 
-    let _smCacheArr = null, _smCacheTs = 0, _smAutoTimer = null, _smManualLock = false;
+    let _smCacheArr = null, _smCacheTs = 0, _smAutoTimer = null, _smManualLock = false; window._tagLockedSpool = false;
     function openSpoolmanFiltered() {
       const tSel = document.getElementById("materialType");
       const q = (tSel && tSel.options[tSel.selectedIndex]) ? tSel.options[tSel.selectedIndex].text : "";
@@ -451,7 +459,7 @@
         row.appendChild(sw); row.appendChild(txt);
         row.onclick = () => {
           document.getElementById("materialColor").value = "#" + it.hx;
-          const sameCol = matching.filter(m => _colorDistSq(m.hx, it.hx) <= 400); const moreTxt = sameCol.length > 1 ? (" + " + (sameCol.length - 1) + " more (click to choose)") : ""; setActiveSpoolmanSpool(it.sp.id, (vName ? vName + " " : "") + (it.fil.name || "") + " | " + Math.round(it.sp.remaining_weight || 0) + "g left" + moreTxt);
+          const sameCol = matching.filter(m => _colorDistSq(m.hx, it.hx) <= 250); const moreTxt = sameCol.length > 1 ? (" + " + (sameCol.length - 1) + " more (click to choose)") : ""; setActiveSpoolmanSpool(it.sp.id, (vName ? vName + " " : "") + (it.fil.name || "") + " | " + Math.round(it.sp.remaining_weight || 0) + "g left" + moreTxt);
           document.getElementById("smColorDialog").close();
         };
         listEl.appendChild(row);
@@ -478,7 +486,7 @@
       }
       document.getElementById("smColorDialog").showModal();
     }
-    async function runSpoolmanAutoCheck() {
+    async function runSpoolmanAutoCheck() { if (window._tagLockedSpool && activeSpoolmanId > 0) return;
       const smEl = document.getElementById("spoolman_host");
       if (!smEl || !smEl.value.trim()) return;
       const tSel = document.getElementById("materialType"), bSel = document.getElementById("materialBrand"), cEl = document.getElementById("materialColor"), badge = document.getElementById("activeSpoolBadge");
@@ -537,13 +545,13 @@
     }
     document.addEventListener("change", function(ev) {
       if (ev.target && (ev.target.id === "materialBrand" || ev.target.id === "materialType" || ev.target.id === "materialWeight" || ev.target.id === "materialColor")) {
-        _smManualLock = false;
+        _smManualLock = false; window._tagLockedSpool = false;
         scheduleSpoolmanAutoCheck(150);
       }
     });
     document.addEventListener("input", function(ev) {
       if (ev.target && ev.target.id === "materialColor") {
-        _smManualLock = false;
+        _smManualLock = false; window._tagLockedSpool = false;
         scheduleSpoolmanAutoCheck(350);
       }
     });

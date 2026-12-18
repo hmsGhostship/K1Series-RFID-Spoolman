@@ -515,7 +515,7 @@ bool lookupSpoolmanDirectCpp(const String &matId, bool updateNameFromSm = true) 
       int dg = ((tVal >> 8) & 0xFF) - ((cVal >> 8) & 0xFF);
       int db = (tVal & 0xFF) - (cVal & 0xFF);
       cDist = dr*dr + dg*dg + db*db;
-      bool hasLot = (lastTagSerial.length() == 6 && (obj.indexOf("\"lot_nr\":\"" + lastTagSerial + "\"") >= 0 || obj.indexOf("\"lot_nr\": \"" + lastTagSerial + "\"") >= 0)); if (cDist > (hasLot ? 25000 : 3600)) return;
+      bool hasLot = (lastTagSerial.length() == 6 && lastTagSerial != "000000" && (obj.indexOf("\"lot_nr\":\"" + lastTagSerial + "\"") >= 0 || obj.indexOf("\"lot_nr\": \"" + lastTagSerial + "\"") >= 0)); if (!hasLot && cDist > 900) return;
     }
 
     bool idMatch = (matId.length() == 5 && obj.indexOf(matId) >= 0);
@@ -1731,7 +1731,6 @@ void loop() {
       spoolData = tagStr; int mappedSid = lookupFactorySerialMap(lastTagSerial);
       if (mappedSid > 0) { dispSpoolId = mappedSid; }
       else if (tagRes == "534D00" && tagSid > 0 && tagSid < 100000) { dispSpoolId = tagSid; }
-      else if (tagSid > 1 && tagSid < 100000) { dispSpoolId = tagSid; }
       else { dispSpoolId = 0; }
       dispSpoolRemG = -1.0f;
       lookupMaterialInDb(matId);
@@ -2243,7 +2242,7 @@ void handleSpoolData() {
     File file = LittleFS.open("/spool.ini", "w");
     if (file) { file.print(spoolData); file.close(); }
 
-    dispSpoolId = (linkedSpoolId > 0 && linkedSpoolId < 100000) ? linkedSpoolId : 0; String snUse = (lastTagSerial.length() == 6) ? lastTagSerial : (spoolData.length() >= 34 ? spoolData.substring(28, 34) : ""); if (dispSpoolId > 0 && snUse.length() == 6) saveFactorySerialMap(snUse, dispSpoolId); dispSpoolRemG = -1.0f; if (webServer.hasArg("materialBrand")) dispBrand = webServer.arg("materialBrand");
+    dispSpoolId = (linkedSpoolId > 0 && linkedSpoolId < 100000) ? linkedSpoolId : 0; String snUse = (lastTagSerial.length() == 6) ? lastTagSerial : (spoolData.length() >= 34 ? spoolData.substring(28, 34) : ""); if (dispSpoolId > 0 && snUse.length() == 6 && snUse != "000000") { saveFactorySerialMap(snUse, dispSpoolId); if (WiFi.status() == WL_CONNECTED && SPOOLMAN_HOST.length() > 0) { WiFiClient smCli; HTTPClient smHttp; smHttp.setTimeout(2500); if (smHttp.begin(smCli, getSpoolmanBaseUrl() + "/api/v1/spool/" + String(dispSpoolId))) { smHttp.addHeader("Content-Type", "application/json"); smHttp.PATCH("{\"lot_nr\":\"" + snUse + "\"}"); smHttp.end(); } } } dispSpoolRemG = -1.0f; if (webServer.hasArg("materialBrand")) dispBrand = webServer.arg("materialBrand");
     dispType = webServer.hasArg("materialTypeName") ? webServer.arg("materialTypeName") : ("ID: " + webServer.arg("materialType"));
     dispSize = webServer.arg("materialWeight");
     dispColor = materialColor;
