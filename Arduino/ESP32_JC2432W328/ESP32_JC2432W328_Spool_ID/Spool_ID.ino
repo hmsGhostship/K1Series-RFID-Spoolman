@@ -271,7 +271,6 @@ void updateLed(bool writeAct) {
   }
 
   float rawV = lc.cellVoltage();
-  int pct    = getBatteryPercent();
 
   if (!initialized || avgVolt <= 0.0f) {
     initialized = true;
@@ -304,12 +303,14 @@ void updateLed(bool writeAct) {
   }
 
   isChargingState = isCharging;
+  int pct = getBatteryPercent();
+
   if (!isCharging) {
     setRgbDirect(false, false, false);
     return;
   }
 
-  if (avgVolt >= 4.15f || pct >= 98) {
+  if ((avgVolt >= 4.18f && pct >= 99) || pct >= 100) {
     setRgbDirect(false, true, false);   // Voll geladen -> durchgehend Grün
   } else if (pct > 40) {
     setRgbDirect(true, true, false);    // Lädt (> 40%) -> Gelb
@@ -615,27 +616,71 @@ bool calibrateBattery() {
 
 int getBatteryPercent() {
   if (!hasFuelGauge) return -1;
+  static unsigned long lastPctStepMs = 0;
+
   float v = lc.cellVoltage();
-  float pct = lc.cellPercent();
-  if (isnan(v) || v < 2.5f || isnan(pct) || pct < 0.0f) return lastStablePct;
-  int rawPct = constrain((int)round(pct), 0, 100);
+  float chipPct = lc.cellPercent();
+  if (isnan(v) || v < 2.5f || isnan(chipPct) || chipPct < 0.0f) return lastStablePct;
+
+  // Lade-Spannungsanhebung (+0.11V durch Laderegler) herausrechnen, damit An-/Abstecken nicht springt
+  float effV = isChargingState ? (v - 0.11f) : v;
+
+  // Realistische LiPo-Spannungskennlinie (3.40V = 0% .. 4.16V = 100%) mit MAX17048-Wert mischen
+  float voltPct = ((effV - 3.40f) / (4.16f - 3.40f)) * 100.0f;
+  voltPct = constrain(voltPct, 0.0f, 100.0f);
+  float adjChipPct = constrain(chipPct - (isChargingState ? 10.0f : 0.0f), 0.0f, 100.0f);
+  int targetPct = constrain((int)round((voltPct * 0.65f) + (adjChipPct * 0.35f)), 0, 100);
+
+  // Echte Vollladung (Ladeschluss >= 4.18V und geringer Ladestrom)
+  float rate = lc.chargeRate();
+  if (isChargingState && v >= 4.18f && (isnan(rate) || rate < 0.4f)) {
+    targetPct = 100;
+  }
+
   if (lastStablePct < 0) {
-    lastStablePct = rawPct;
-  } else if (isChargingState) {
-    if (rawPct > lastStablePct) lastStablePct = rawPct;
+    lastStablePct = targetPct;
+    lastPctStepMs = millis();
+    return lastStablePct;
+  }
+
+  unsigned long now = millis();
+  if (isChargingState) {
+    // Im Ladebetrieb ruhig und gleichmäßig steigen (max. +1% alle 20 Sek.), niemals fallen
+    if (targetPct > lastStablePct && (now - lastPctStepMs >= 20000UL)) {
+      lastStablePct++;
+      lastPctStepMs = now;
+    }
   } else {
-    if (rawPct < lastStablePct) lastStablePct = rawPct;
+    // Im Akkubetrieb ruhig und gleichmäßig fallen (max. -1% alle 20 Sek.), niemals springen
+    if (targetPct < lastStablePct && (now - lastPctStepMs >= 20000UL)) {
+      lastStablePct--;
+      lastPctStepMs = now;
+    }
   }
   return lastStablePct;
 }
 
 void drawBatteryIcon(int x, int y, int pct) {
   if (pct < 0) return;
-  uint16_t col = (pct > 30) ? ST77XX_WHITE : ((pct > 15) ? tft.color565(255, 200, 0) : tft.color565(255, 80, 80));
+  uint16_t col = isChargingState
+                 ? tft.color565(60, 235, 110)
+                 : ((pct > 30) ? ST77XX_WHITE : ((pct > 15) ? tft.color565(255, 200, 0) : tft.color565(255, 80, 80)));
   tft.drawRoundRect(x, y, 26, 13, 2, col);
   tft.fillRect(x + 26, y + 3, 3, 7, col);
   int fillW = (pct * 22) / 100;
   if (fillW > 0) tft.fillRect(x + 2, y + 2, fillW, 9, col);
+
+  // Ladepfeil nach oben im Batterie-Symbol anzeigen, wenn geladen wird
+  if (isChargingState) {
+    int cx = x + 13;
+    uint16_t outline = tft.color565(18, 22, 28);
+    // Kontrast-Hintergrund für gute Lesbarkeit auf hellem und dunklem Füllstand
+    tft.fillTriangle(cx, y + 1, cx - 5, y + 7, cx + 5, y + 7, outline);
+    tft.fillRect(cx - 2, y + 6, 5, 5, outline);
+    // Weißer Pfeil nach oben
+    tft.fillTriangle(cx, y + 2, cx - 3, y + 6, cx + 3, y + 6, ST77XX_WHITE);
+    tft.fillRect(cx - 1, y + 6, 3, 4, ST77XX_WHITE);
+  }
 
   String pctTxt = String(pct) + "%";
   tft.setFont(&FreeSans9pt7b);
@@ -682,7 +727,6 @@ void updateDisplay(bool forceFull) {
   bool writeAct       = isWriteActive();
   int batPct          = getBatteryPercent();
 
-  wakeDisplay();
   updateLed(writeAct);
 
   String fullSig = String(showInfoScreen) + "|" + String(DISPLAY_ROTATION) + "|" + String(eraseMode) + "|" +
