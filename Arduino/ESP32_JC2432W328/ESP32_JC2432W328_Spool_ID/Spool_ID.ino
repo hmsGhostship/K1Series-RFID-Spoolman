@@ -250,18 +250,31 @@ void printCentered(const String &txt, int y, const GFXfont *font, uint16_t color
 }
 bool displayIsAsleep = false;
 void setRgbPwm(uint8_t r, uint8_t g, uint8_t b) {
-  pinMode(LED_R, OUTPUT);
-  pinMode(LED_G, OUTPUT);
-  pinMode(LED_B, OUTPUT);
-  analogWrite(LED_R, 255 - r);
-  analogWrite(LED_G, 255 - g);
-  analogWrite(LED_B, 255 - b);
+  if (r == 0) {
+    ledcDetachPin(LED_R);
+    pinMode(LED_R, OUTPUT);
+    digitalWrite(LED_R, HIGH);
+  } else {
+    analogWrite(LED_R, 255 - r);
+  }
+  if (g == 0) {
+    ledcDetachPin(LED_G);
+    pinMode(LED_G, OUTPUT);
+    digitalWrite(LED_G, HIGH);
+  } else {
+    analogWrite(LED_G, 255 - g);
+  }
+  if (b == 0) {
+    ledcDetachPin(LED_B);
+    pinMode(LED_B, OUTPUT);
+    digitalWrite(LED_B, HIGH);
+  } else {
+    analogWrite(LED_B, 255 - b);
+  }
 }
-void setRgbDirect(bool rOn, bool gOn, bool bOn) {
-  int dimVal = 215; // 0 = 100% hell, 255 = aus (215 = ca. 15% dezent)
-  analogWrite(LED_R, rOn ? dimVal : 255);
-  analogWrite(LED_G, gOn ? dimVal : 255);
-  analogWrite(LED_B, bOn ? dimVal : 255);
+
+void setRgbDirect(bool r, bool g, bool b) {
+  setRgbPwm(r ? 255 : 0, g ? 255 : 0, b ? 255 : 0);
 }
 
 void updateLed(bool writeAct) {
@@ -286,22 +299,24 @@ void updateLed(bool writeAct) {
     minVolt = rawV;
     lastSampleMs = millis();
     float rate0 = lc.chargeRate();
-    if ((!isnan(rate0) && rate0 >= 0.5f) || avgVolt >= 4.09f) {
+    if ((!isnan(rate0) && rate0 >= 0.6f) || avgVolt >= 4.195f) {
       isCharging = true;
-      chargingHoldUntilMs = millis() + 60000UL;
+      chargingHoldUntilMs = millis() + 15000UL;
     }
   } else if (millis() - lastSampleMs >= 2000) {
     lastSampleMs = millis();
     float rate = lc.chargeRate();
     if (isnan(rate)) rate = 0.0f;
+
+    bool unpluggedDrop = (isCharging && (avgVolt - rawV) >= 0.025f && rate < 0.3f);
     avgVolt = (avgVolt * 0.6f) + (rawV * 0.4f);
 
-    bool activeChargeSignal = (rate >= 0.8f || avgVolt >= 4.13f || (!displayIsAsleep && (avgVolt - minVolt) >= 0.05f));
+    bool activeChargeSignal = (!unpluggedDrop) && (rate >= 0.6f || avgVolt >= 4.195f || (!displayIsAsleep && (avgVolt - minVolt) >= 0.045f));
     if (activeChargeSignal) {
       isCharging = true;
-      chargingHoldUntilMs = millis() + 60000UL;
+      chargingHoldUntilMs = millis() + 15000UL;
     } else if (isCharging) {
-      if (avgVolt < 4.08f || millis() > chargingHoldUntilMs) {
+      if (unpluggedDrop || avgVolt < 4.16f || millis() > chargingHoldUntilMs) {
         isCharging = false;
         minVolt = avgVolt;
       }
@@ -318,10 +333,10 @@ void updateLed(bool writeAct) {
     return;
   }
 
-    if ((avgVolt >= 4.18f && pct >= 99) || pct >= 100) {
-    setRgbPwm(0, 255, 0);     // Voll geladen -> sattes Grün
+  if (pct >= 100) {
+    setRgbPwm(0, 255, 0);     // 100% Voll geladen -> sattes Gruen
   } else if (pct > 75) {
-    setRgbPwm(110, 255, 0);   // 76..98% -> Gelbgrün
+    setRgbPwm(20, 255, 0);    // 76..99% -> Hellgruen
   } else if (pct > 50) {
     setRgbPwm(255, 190, 0);   // 51..75% -> Gelb
   } else if (pct > 25) {
@@ -620,9 +635,21 @@ int stepBatteryCapacity(int delta) {
 
 bool calibrateBattery() {
   if (!hasFuelGauge) return false;
+  analogWrite(TFT_BL, 0);
+  WiFi.setSleep(true);
+  delay(250);
   lc.quickStart();
-  delay(150);
-  lastStablePct = -1;
+  delay(250);
+  float vIdle = lc.cellVoltage();
+  WiFi.setSleep(false);
+  analogWrite(TFT_BL, isDisplayDimmed ? BL_DIM : BL_BRIGHT);
+
+  if (!isnan(vIdle) && vIdle >= 3.40f) {
+    int idlePct = constrain((int)round(((vIdle - 3.40f) / (4.14f - 3.40f)) * 100.0f), 0, 100);
+    lastStablePct = idlePct;
+  } else {
+    lastStablePct = -1;
+  }
   return true;
 }
 
@@ -634,23 +661,18 @@ int getBatteryPercent() {
   float chipPct = lc.cellPercent();
   if (isnan(v) || v < 2.5f || isnan(chipPct) || chipPct < 0.0f) return lastStablePct;
 
-  // Lade-Spannungsanhebung (-0.16V) herausrechnen, damit Boot mit USB exakt dem Akkustand entspricht
   bool effectiveCharging = isChargingState || (millis() < 3000UL && v >= 4.08f);
-  float effV = effectiveCharging ? (v - 0.16f) : v;
+  float effV = effectiveCharging ? (v - 0.14f) : v;
 
-  // Realistische LiPo-Spannungskennlinie (3.40V = 0% .. 4.14V = 100%) mit MAX17048-Wert mischen
-  float voltPct = ((effV - 3.40f) / (4.14f - 3.40f)) * 100.0f;
+  float fullV = effectiveCharging ? 4.06f : 4.10f; float voltPct = ((effV - 3.40f) / (fullV - 3.40f)) * 100.0f;
   voltPct = constrain(voltPct, 0.0f, 100.0f);
-  float adjChipPct = constrain(chipPct - (effectiveCharging ? 14.0f : 0.0f), 0.0f, 100.0f);
-  int targetPct = constrain((int)round((voltPct * 0.70f) + (adjChipPct * 0.30f)), 0, 100);
+  float adjChipPct = constrain(chipPct - (effectiveCharging ? 12.0f : 0.0f), 0.0f, 100.0f);
+  int targetPct = constrain((int)round((voltPct * 0.70f) + (adjChipPct * 0.30f)), 0, 99);
 
-  // Echte Vollladung erst nach >= 30s Laufzeit (wenn chargeRate gültig ist) & >= 4.20V
-  float rate = lc.chargeRate();
-  if (lastStablePct >= 0 && millis() > 30000UL && isChargingState && v >= 4.20f && !isnan(rate) && rate >= 0.0f && rate < 0.12f) {
+  if (lastStablePct >= 97 && millis() > 20000UL && isChargingState && v >= 4.16f) {
     targetPct = 100;
   }
 
-  // In den ersten 3 Sekunden nach Boot/Reset Wert frei einpendeln lassen, danach schrittweise glätten
   if (lastStablePct < 0 || millis() < 3000UL) {
     lastStablePct = targetPct;
     lastPctStepMs = millis();
@@ -760,7 +782,7 @@ void updateDisplay(bool forceFull) {
         tft.fillRect(224, 9, 80, 22, headerCol);
         drawBatteryIcon(274, 13, batPct);
       } else {
-        tft.fillRect(156, 9, 70, 22, headerCol);
+        tft.fillRect(142, 9, 86, 22, headerCol);
         drawBatteryIcon(200, 13, batPct);
       }
       lastBatFrameSig = batSig;
