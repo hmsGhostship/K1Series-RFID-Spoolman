@@ -249,6 +249,14 @@ void printCentered(const String &txt, int y, const GFXfont *font, uint16_t color
   tft.print(txt);
 }
 bool displayIsAsleep = false;
+void setRgbPwm(uint8_t r, uint8_t g, uint8_t b) {
+  pinMode(LED_R, OUTPUT);
+  pinMode(LED_G, OUTPUT);
+  pinMode(LED_B, OUTPUT);
+  analogWrite(LED_R, 255 - r);
+  analogWrite(LED_G, 255 - g);
+  analogWrite(LED_B, 255 - b);
+}
 void setRgbDirect(bool rOn, bool gOn, bool bOn) {
   int dimVal = 215; // 0 = 100% hell, 255 = aus (215 = ca. 15% dezent)
   analogWrite(LED_R, rOn ? dimVal : 255);
@@ -278,7 +286,7 @@ void updateLed(bool writeAct) {
     minVolt = rawV;
     lastSampleMs = millis();
     float rate0 = lc.chargeRate();
-    if ((!isnan(rate0) && rate0 >= 0.8f) || avgVolt >= 4.13f) {
+    if ((!isnan(rate0) && rate0 >= 0.5f) || avgVolt >= 4.09f) {
       isCharging = true;
       chargingHoldUntilMs = millis() + 60000UL;
     }
@@ -310,12 +318,16 @@ void updateLed(bool writeAct) {
     return;
   }
 
-  if ((avgVolt >= 4.18f && pct >= 99) || pct >= 100) {
-    setRgbDirect(false, true, false);   // Voll geladen -> durchgehend Grün
-  } else if (pct > 40) {
-    setRgbDirect(true, true, false);    // Lädt (> 40%) -> Gelb
+    if ((avgVolt >= 4.18f && pct >= 99) || pct >= 100) {
+    setRgbPwm(0, 255, 0);     // Voll geladen -> sattes Grün
+  } else if (pct > 75) {
+    setRgbPwm(110, 255, 0);   // 76..98% -> Gelbgrün
+  } else if (pct > 50) {
+    setRgbPwm(255, 190, 0);   // 51..75% -> Gelb
+  } else if (pct > 25) {
+    setRgbPwm(255, 70, 0);    // 26..50% -> Orange
   } else {
-    setRgbDirect(true, false, false);   // Lädt (<= 40%) -> Rot
+    setRgbPwm(255, 0, 0);     // 0..25% -> Rot
   }
 }
 String extractJsonField(const String &chunk, const String &key) {
@@ -622,22 +634,24 @@ int getBatteryPercent() {
   float chipPct = lc.cellPercent();
   if (isnan(v) || v < 2.5f || isnan(chipPct) || chipPct < 0.0f) return lastStablePct;
 
-  // Lade-Spannungsanhebung (+0.11V durch Laderegler) herausrechnen, damit An-/Abstecken nicht springt
-  float effV = isChargingState ? (v - 0.11f) : v;
+  // Lade-Spannungsanhebung (-0.16V) herausrechnen, damit Boot mit USB exakt dem Akkustand entspricht
+  bool effectiveCharging = isChargingState || (millis() < 3000UL && v >= 4.08f);
+  float effV = effectiveCharging ? (v - 0.16f) : v;
 
-  // Realistische LiPo-Spannungskennlinie (3.40V = 0% .. 4.16V = 100%) mit MAX17048-Wert mischen
-  float voltPct = ((effV - 3.40f) / (4.16f - 3.40f)) * 100.0f;
+  // Realistische LiPo-Spannungskennlinie (3.40V = 0% .. 4.14V = 100%) mit MAX17048-Wert mischen
+  float voltPct = ((effV - 3.40f) / (4.14f - 3.40f)) * 100.0f;
   voltPct = constrain(voltPct, 0.0f, 100.0f);
-  float adjChipPct = constrain(chipPct - (isChargingState ? 10.0f : 0.0f), 0.0f, 100.0f);
-  int targetPct = constrain((int)round((voltPct * 0.65f) + (adjChipPct * 0.35f)), 0, 100);
+  float adjChipPct = constrain(chipPct - (effectiveCharging ? 14.0f : 0.0f), 0.0f, 100.0f);
+  int targetPct = constrain((int)round((voltPct * 0.70f) + (adjChipPct * 0.30f)), 0, 100);
 
-  // Echte Vollladung (Ladeschluss >= 4.18V und geringer Ladestrom)
+  // Echte Vollladung erst nach >= 30s Laufzeit (wenn chargeRate gültig ist) & >= 4.20V
   float rate = lc.chargeRate();
-  if (isChargingState && v >= 4.18f && (isnan(rate) || rate < 0.4f)) {
+  if (lastStablePct >= 0 && millis() > 30000UL && isChargingState && v >= 4.20f && !isnan(rate) && rate >= 0.0f && rate < 0.12f) {
     targetPct = 100;
   }
 
-  if (lastStablePct < 0) {
+  // In den ersten 3 Sekunden nach Boot/Reset Wert frei einpendeln lassen, danach schrittweise glätten
+  if (lastStablePct < 0 || millis() < 3000UL) {
     lastStablePct = targetPct;
     lastPctStepMs = millis();
     return lastStablePct;
@@ -645,13 +659,11 @@ int getBatteryPercent() {
 
   unsigned long now = millis();
   if (isChargingState) {
-    // Im Ladebetrieb ruhig und gleichmäßig steigen (max. +1% alle 20 Sek.), niemals fallen
     if (targetPct > lastStablePct && (now - lastPctStepMs >= 20000UL)) {
       lastStablePct++;
       lastPctStepMs = now;
     }
   } else {
-    // Im Akkubetrieb ruhig und gleichmäßig fallen (max. -1% alle 20 Sek.), niemals springen
     if (targetPct < lastStablePct && (now - lastPctStepMs >= 20000UL)) {
       lastStablePct--;
       lastPctStepMs = now;
