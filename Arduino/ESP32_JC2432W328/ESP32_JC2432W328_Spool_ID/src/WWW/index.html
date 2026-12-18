@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>K2 RFID</title>
@@ -758,14 +758,39 @@
       xhr.send();
     }
     
-    function isDbIdInPrinterDb(dbId) {
-      if (!dbId || !jsonDb) return false;
+    function resolveSpoolDbItem(sp) {
+      if (!sp || !jsonDb) return null;
       try {
         const list = JSON.parse(jsonDb).result.list || [];
-        return list.some(item => item && item.base && String(item.base.id) === String(dbId));
-      } catch (e) {
-        return false;
-      }
+        if (sp.crealityDbId) {
+          const byId = list.find(it => it && it.base && String(it.base.id) === String(sp.crealityDbId));
+          if (byId) return byId;
+        }
+        const vLow = String(sp.vendor || "").trim().toLowerCase();
+        const nLow = String(sp.filamentName || "").trim().toLowerCase();
+        const mLow = String(sp.material || "").trim().toLowerCase();
+        if (vLow && nLow) {
+          const exact = list.find(it => it && it.base &&
+            String(it.base.brand || "").trim().toLowerCase() === vLow &&
+            String(it.base.name || "").trim().toLowerCase() === nLow);
+          if (exact) return exact;
+          const partial = list.find(it => it && it.base &&
+            String(it.base.brand || "").trim().toLowerCase() === vLow &&
+            (String(it.base.name || "").trim().toLowerCase().includes(nLow) || nLow.includes(String(it.base.name || "").trim().toLowerCase())));
+          if (partial) return partial;
+        }
+        if (nLow) {
+          const byNameAny = list.find(it => it && it.base && String(it.base.name || "").trim().toLowerCase() === nLow);
+          if (byNameAny) return byNameAny;
+        }
+        if (mLow) {
+          const byType = list.find(it => it && it.base &&
+            String(it.base.brand || "").trim().toLowerCase() === "generic" &&
+            String(it.base.meterialType || it.base.name || "").trim().toLowerCase() === mLow);
+          if (byType) return byType;
+        }
+      } catch (e) {}
+      return null;
     }
 
     function filterSpoolman() {
@@ -773,21 +798,16 @@
       const listEl = document.getElementById("smList"); listEl.innerHTML = "";
       for (let idx = 0; idx < smSpools.length; idx++) {
         const it = smSpools[idx];
-        const validInDb = isDbIdInPrinterDb(it.crealityDbId);
-        const statusHint = validInDb
-          ? (" [ID:" + it.crealityDbId + "]")
-          : (it.crealityDbId ? (" [ID:" + it.crealityDbId + " missing in Printer DB!]") : " [No DB ID – add to Printer DB first!]");
+        const dbItem = resolveSpoolDbItem(it);
+        const resolvedId = dbItem ? String(dbItem.base.id) : (it.crealityDbId || "");
+        const statusHint = dbItem
+          ? (" [ID:" + resolvedId + "]")
+          : (it.crealityDbId ? (" [ID:" + it.crealityDbId + " – fallback]") : " [Spoolman #" + it.id + "]");
         const label = "#" + it.id + " " + it.vendor + " - " + it.filamentName + " (" + it.material + ") #" + it.colorHex + " (" + Math.round(it.remainingWeight) + "g)" + statusHint;
         if (!q || label.toLowerCase().includes(q)) {
           const row = document.createElement("div");
           row.className = "sm-item";
-          if (validInDb) {
-            row.onclick = function () { applySpoolman(idx); };
-          } else {
-            row.style.opacity = "0.45";
-            row.style.cursor = "not-allowed";
-            row.title = "Please add this filament to the Material Editor (Printer DB) first and synchronize with Spoolman.";
-          }
+          row.onclick = function () { applySpoolman(idx); };
           const sw = document.createElement("div"); sw.className = "sm-swatch"; sw.style.backgroundColor = "#" + it.colorHex;
           const txt = document.createElement("div"); txt.innerText = label;
           row.appendChild(sw); row.appendChild(txt); listEl.appendChild(row);
@@ -798,19 +818,17 @@
 
     function applySpoolman(idx) {
       const sp = smSpools[idx]; if (!sp) return;
-      if (!isDbIdInPrinterDb(sp.crealityDbId)) {
-        document.getElementById("smStatus").innerHTML = "<span class=\"errormsg\">Not possible: Filament ID missing in Printer DB. Please add it in the Material Editor first!</span>";
-        return;
-      }
       const brandSel = document.getElementById("materialBrand");
-      const list = JSON.parse(jsonDb).result.list || [];
-      for (const item of list) {
-        if (item && item.base && String(item.base.id) === sp.crealityDbId) {
-          brandSel.value = item.base.brand;
-          change_types();
-          document.getElementById("materialType").value = String(item.base.id);
-          break;
-        }
+      const dbItem = resolveSpoolDbItem(sp);
+      if (dbItem && dbItem.base) {
+        brandSel.value = dbItem.base.brand;
+        change_types();
+        document.getElementById("materialType").value = String(dbItem.base.id);
+      } else {
+        brandSel.value = "Generic";
+        change_types();
+        const tSel = document.getElementById("materialType");
+        if (tSel && tSel.options.length > 0) tSel.selectedIndex = 0;
       }
       document.getElementById("materialColor").value = "#" + sp.colorHex;
       const w = sp.initialWeight > 0 ? sp.initialWeight : sp.remainingWeight;
@@ -820,7 +838,6 @@
       document.getElementById("message").innerHTML = "<label class=\"msg\">Loaded #" + sp.id + ": " + sp.vendor + " " + sp.filamentName + "</label>";
       setTimeout(function () { document.getElementById("message").innerHTML = "<label class=\"msg\">&nbsp;</label>"; }, 5000);
     }
-
     function loadVendors() {
       try {
         const objDb = JSON.parse(jsonDb);
